@@ -13,7 +13,7 @@
       "license": "GPL-3.0-only",
       "min_meridian_version": "0.1.0",
       "name": "动态封面",
-      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.media-cover-0.1.1.tar.gz",
+      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.media-cover-0.1.2.tar.gz",
       "permissions": {
         "config_domains": [
           "server_url"
@@ -27,9 +27,9 @@
           "server_api_key"
         ]
       },
-      "sha256": "7af69aa2f666315262094522fd76e124bfabe0827385a8a4ab381c2cd022e680",
-      "size": 16252078,
-      "version": "0.1.1"
+      "sha256": "9c54a62cba97d87b5b290ae8bef033ed8403072bae32aae457a9a9ab3083c6ae",
+      "size": 16252151,
+      "version": "0.1.2"
     }
   ],
   "schema": 1
