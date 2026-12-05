@@ -8,13 +8,13 @@ use crate::text::Fonts;
 pub enum Output {
     /// 1280×720 JPEG.
     Still,
-    /// 400×225 looping GIF, 12 s at 15 fps.
+    /// 384×216 looping GIF, 12 s at 10 fps.
     Animated,
 }
 
 pub const STILL_SIZE: (u32, u32) = (1280, 720);
-pub const ANIMATED_SIZE: (u32, u32) = (400, 225);
-const FPS: f32 = 15.0;
+pub const ANIMATED_SIZE: (u32, u32) = (384, 216);
+const FPS: f32 = 10.0;
 const SECONDS: f32 = 12.0;
 
 impl Output {

@@ -1,7 +1,7 @@
 [plugin]
 id = "org.meridian.media-cover"
 name = "动态封面"
-version = "0.1.0"
+version = "0.1.1"
 api_version = "1.0"
 runtime = "wasm"
 entry = "plugin.wasm"
