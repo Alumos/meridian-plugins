@@ -56,7 +56,7 @@ schema = "ui/schema.json"
 
 | world | capabilities | 用途 |
 | --- | --- | --- |
-| `task-plugin` / `task-ui-plugin` | `task` | 由「自动化」工作流里的「运行插件任务」节点触发 |
+| `task-plugin` / `task-ui-plugin` | `task` | 由设置里的 `schedule` 字段定时触发，或由「自动化」工作流里的「运行插件任务」节点触发 |
 | `library-plugin` | `task` | 同上，并可读取媒体库、读取插件包内的资源文件 |
 | `notifier-plugin` | `notifier` | 通知渠道 |
 | `search-plugin` | `search` | 资源搜索 |
@@ -97,7 +97,8 @@ schema = "ui/schema.json"
         { "type": "secret_input", "key": "api_key", "label": "API 密钥", "vault_secret": "api_key",
           "visible_when": { "key": "mode", "in": ["b"] } },
         { "type": "number_input", "key": "limit", "label": "数量", "default": 10 },
-        { "type": "toggle", "key": "enabled_x", "label": "开关", "default": true }
+        { "type": "toggle", "key": "enabled_x", "label": "开关", "default": true },
+        { "type": "schedule", "key": "schedule", "label": "定时运行", "default": { "mode": "daily", "at": "04:00" } }
       ],
       "actions": [{ "id": "test", "label": "测试连接", "style": "primary" }]
     }
@@ -107,6 +108,7 @@ schema = "ui/schema.json"
 
 - `secret_input` 的值写入加密凭据库，插件通过 `host-secrets` 读取，`vault_secret` 必须出现在 `permissions.secrets` 里；
 - 点击按钮会调用插件的 `handle-action(id, payload)`，返回的字符串直接显示在按钮下方。
+- `schedule` 字段让 Meridian 按用户设定的时间调用插件的 `run-scheduled("schedule")`，只对导出了 `task` 的插件有效，每个表单只认第一个。它的值是 `{"mode":"interval","minutes":360}`、`{"mode":"daily","at":"04:00"}`、`{"mode":"weekly","weekday":1,"at":"04:00"}` 或 `{"mode":"off"}`，间隔最短 5 分钟，时间按服务器时区计算。只有插件处于启用状态才会运行；保存设置后，倒计时重新开始。
 
 ## 资源文件
 

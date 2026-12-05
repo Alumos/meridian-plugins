@@ -21,7 +21,8 @@
           ]
         },
         { "type": "text_input", "key": "libraries", "label": "媒体库", "placeholder": "全部" },
-        { "type": "text_input", "key": "titles", "label": "标题", "placeholder": "电影=院线热映|MOVIES；剧集=追剧" }
+        { "type": "text_input", "key": "titles", "label": "标题", "placeholder": "电影=院线热映|MOVIES；剧集=追剧" },
+        { "type": "schedule", "key": "schedule", "label": "自动更新", "default": { "mode": "daily", "at": "04:00" } }
       ],
       "actions": [{ "id": "generate", "label": "立即生成", "style": "primary" }]
     },
