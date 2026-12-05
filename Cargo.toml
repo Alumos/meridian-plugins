@@ -1,0 +1,21 @@
+# Meridian plugins. Each plugin under `plugins/` (and the `template/`) is a WASM
+# component built for `wasm32-wasip2`; `xtask` is the host-side packaging tool.
+[workspace]
+resolver = "3"
+members = ["template", "xtask", "plugins/*"]
+
+[workspace.package]
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+wit-bindgen = "0.64"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

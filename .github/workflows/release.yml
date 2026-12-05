@@ -1,0 +1,61 @@
+name: release
+
+# Builds every plugin, uploads the packages to the `packages` release and commits
+# the matching index.json back to main. Meridian reads that index.json.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "plugins/**"
+      - "wit/**"
+      - "xtask/**"
+      - "market.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: rustup toolchain install
+
+      - name: Check
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --exclude xtask --target wasm32-wasip2 -- -D warnings
+          cargo clippy -p xtask -- -D warnings
+          cargo test --workspace
+
+      - name: Package
+        run: cargo xtask package
+
+      - name: Upload packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view packages >/dev/null 2>&1 || \
+            gh release create packages --title "插件包" --latest=false \
+              --notes "由 release 工作流自动上传，请勿手动修改。插件列表见仓库根目录的 index.json。"
+          gh release upload packages dist/*.tar.gz --clobber
+
+      - name: Commit index.json
+        run: |
+          git diff --quiet -- index.json && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.json
+          git commit -m "chore(index): publish plugin packages"
+          git push

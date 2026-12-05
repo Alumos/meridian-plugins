@@ -1,0 +1,36 @@
+{
+  "name": "Meridian 官方插件",
+  "plugins": [
+    {
+      "api_version": "1.0",
+      "author": "Alumos；风格设计源自 wio-ki/MoviePilot-Plugins",
+      "capabilities": [
+        "task"
+      ],
+      "description": "用片库里的海报和剧照，为每个媒体库生成静态或 GIF 动态封面",
+      "homepage": "https://github.com/Alumos/meridian-plugins/tree/main/plugins/media-cover",
+      "id": "org.meridian.media-cover",
+      "license": "GPL-3.0-only",
+      "min_meridian_version": "0.1.0",
+      "name": "动态封面",
+      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.media-cover-0.1.0.tar.gz",
+      "permissions": {
+        "config_domains": [
+          "server_url"
+        ],
+        "http_domains": [],
+        "library": [
+          "read",
+          "cover"
+        ],
+        "secrets": [
+          "server_api_key"
+        ]
+      },
+      "sha256": "11ea0474dc4464aaf44dd1924f49b7711ba456221089836b7a4d61ecedc6dc90",
+      "size": 16250715,
+      "version": "0.1.0"
+    }
+  ],
+  "schema": 1
+}

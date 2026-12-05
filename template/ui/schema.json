@@ -1,0 +1,16 @@
+{
+  "schema_version": "1.0",
+  "sections": [
+    {
+      "title": "示例",
+      "fields": [
+        { "type": "text_input", "key": "greeting", "label": "问候语", "default": "你好，Meridian" },
+        { "type": "text_input", "key": "ping_url", "label": "检测地址", "placeholder": "https://example.com" }
+      ],
+      "actions": [
+        { "id": "hello", "label": "打个招呼", "style": "primary" },
+        { "id": "ping", "label": "检测地址" }
+      ]
+    }
+  ]
+}

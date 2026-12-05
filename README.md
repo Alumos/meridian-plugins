@@ -1,0 +1,56 @@
+# Meridian 插件
+
+Meridian 的官方插件仓库。这个仓库同时承担三件事：
+
+- **插件市场的数据源**：Meridian 读取根目录的 `index.json` 列出插件，插件包放在 Release `packages` 里；
+- **官方插件合集**：`plugins/` 下每个目录是一个插件；
+- **开发范本**：`template/` 是最小可用的插件，第三方开发者可以 fork 本仓库，搭建自己的插件仓库。
+
+## 插件
+
+| 插件 | 说明 | 授权 |
+| --- | --- | --- |
+| [动态封面](plugins/media-cover) | 用片库里的海报和剧照，为每个媒体库生成静态或 GIF 动态封面，可同步到 Emby / Jellyfin | GPL-3.0-only |
+
+## 在 Meridian 里使用
+
+官方仓库是内置的。打开 **插件中心 → 插件仓库** 就能看到这里的插件，点「安装」并确认权限即可。插件装好后默认停用，打开开关、填好设置再使用。
+
+要添加第三方仓库，在同一个窗口里填写 `owner/repo` 或 GitHub 地址。Meridian 会读取该仓库默认分支上的 `index.json`；如果要指定分支，可以填 `https://github.com/owner/repo/tree/<分支>`。直接填写任意 `index.json` 的 http(s) 地址也可以。
+
+第三方插件没有经过官方审核。安装前请确认你信任它的作者，并留意确认框里列出的权限。
+
+## 仓库结构
+
+```
+index.json            插件市场索引（由 CI 生成，不要手改）
+market.toml           仓库名称与插件包下载地址
+wit/                  插件接口定义，与 Meridian 保持一致
+template/             插件模板
+plugins/<name>/       各个插件：plugin.toml、src/、ui/schema.json、assets/
+xtask/                构建与打包工具（cargo xtask）
+docs/developing.md    插件开发指南
+```
+
+## 开发
+
+需要 [rustup](https://rustup.rs)。工具链和 `wasm32-wasip2` 目标由 `rust-toolchain.toml` 自动安装。
+
+```bash
+cargo xtask build      # 编译所有插件
+cargo xtask package    # 编译、打包到 dist/，并重写 index.json
+cargo test --workspace # 单元测试（在本机原生运行）
+```
+
+如果你装了 [mise](https://mise.jdx.dev)，也可以用 `mise run build|package|check`。
+
+完整说明见 [插件开发指南](docs/developing.md)。
+
+## 授权
+
+每个插件单独授权，以插件目录里的 `LICENSE` 和 `plugin.toml` 的 `license` 为准。
+
+- 仓库本身、`wit/`、`template/` 和 `xtask/`：MIT 或 Apache-2.0，二选一，见 [LICENSE-MIT](LICENSE-MIT)、[LICENSE-APACHE](LICENSE-APACHE)；
+- `plugins/media-cover`：GPL-3.0-only。它的风格设计移植自 [wio-ki/MoviePilot-Plugins](https://github.com/wio-ki/MoviePilot-Plugins)，详见该目录的 `NOTICE`。随插件分发的字体使用 SIL Open Font License 1.1，见 `assets/fonts/README.md`。
+
+插件在 Meridian 的 WebAssembly 沙箱里作为独立组件运行，通过公开的 WIT 接口与 Meridian 通信，不与 Meridian 的代码链接。

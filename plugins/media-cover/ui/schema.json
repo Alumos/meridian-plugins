@@ -1,0 +1,45 @@
+{
+  "schema_version": "1.0",
+  "sections": [
+    {
+      "title": "封面",
+      "fields": [
+        {
+          "type": "select", "key": "style", "label": "风格", "default": "rotate",
+          "options": [
+            { "value": "rotate", "label": "轮换" },
+            { "value": "gallery", "label": "序幕" },
+            { "value": "not_found", "label": "404" },
+            { "value": "diptych", "label": "对开" }
+          ]
+        },
+        {
+          "type": "select", "key": "output", "label": "格式", "default": "gif",
+          "options": [
+            { "value": "gif", "label": "动态 GIF" },
+            { "value": "jpeg", "label": "静态 JPEG" }
+          ]
+        },
+        { "type": "text_input", "key": "libraries", "label": "媒体库", "placeholder": "全部" },
+        { "type": "text_input", "key": "titles", "label": "标题", "placeholder": "电影=院线热映|MOVIES；剧集=追剧" }
+      ],
+      "actions": [{ "id": "generate", "label": "立即生成", "style": "primary" }]
+    },
+    {
+      "title": "同步到媒体服务器",
+      "fields": [
+        {
+          "type": "select", "key": "push", "label": "服务器", "default": "none",
+          "options": [
+            { "value": "none", "label": "不同步" },
+            { "value": "emby", "label": "Emby" },
+            { "value": "jellyfin", "label": "Jellyfin" }
+          ]
+        },
+        { "type": "text_input", "key": "server_url", "label": "地址", "placeholder": "http://emby:8096", "visible_when": { "key": "push", "in": ["emby", "jellyfin"] } },
+        { "type": "secret_input", "key": "server_api_key", "label": "API 密钥", "vault_secret": "server_api_key", "visible_when": { "key": "push", "in": ["emby", "jellyfin"] } }
+      ],
+      "actions": [{ "id": "test", "label": "测试连接" }]
+    }
+  ]
+}

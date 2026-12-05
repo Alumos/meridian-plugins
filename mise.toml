@@ -1,0 +1,23 @@
+[settings]
+idiomatic_version_file_enable_tools = ["rust"]
+
+[env]
+# A host-wide sccache wrapper breaks wasm builds outside its own environment.
+RUSTC_WRAPPER = ""
+
+[tasks.build]
+description = "编译所有插件（wasm32-wasip2）"
+run = "cargo xtask build"
+
+[tasks.package]
+description = "编译、打包所有插件到 dist/，并重写 index.json"
+run = "cargo xtask package"
+
+[tasks.check]
+description = "格式、Clippy 与单元测试"
+run = [
+  "cargo fmt --all --check",
+  "cargo clippy --workspace --exclude xtask --target wasm32-wasip2 -- -D warnings",
+  "cargo clippy -p xtask -- -D warnings",
+  "cargo test --workspace",
+]

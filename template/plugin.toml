@@ -1,0 +1,29 @@
+# Copy this directory to plugins/<your-plugin>/ and change everything below.
+[plugin]
+id = "com.example.hello"
+name = "示例插件"
+version = "0.1.0"
+api_version = "1.0"
+runtime = "wasm"
+entry = "plugin.wasm"
+capabilities = ["task"]
+allow_clone = true
+min_meridian_version = "0.1.0"
+description = "插件模板：读取设置、调用外部地址、定时运行"
+author = "Your Name"
+license = "MIT OR Apache-2.0"
+homepage = "https://github.com/your-name/your-plugins"
+
+[permissions]
+# Fixed hosts the plugin may call.
+http_domains = []
+# Settings fields holding a URL the user types in; their hosts are allowed at call time.
+config_domains = ["ping_url"]
+events = []
+# Secret settings, stored encrypted; `secret_input` fields refer to them by name.
+secrets = []
+# Media library access: "read" (titles and artwork), "cover" (replace library covers).
+library = []
+
+[ui]
+schema = "ui/schema.json"

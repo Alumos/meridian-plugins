@@ -1,0 +1,11 @@
+动态封面（org.meridian.media-cover）
+
+本插件移植自 wio-ki/MoviePilot-Plugins 的 mediacovergenerator（动态封面工坊）：
+  https://github.com/wio-ki/MoviePilot-Plugins
+  移植基于提交 624d1f0e523d67dd992faf9e501826167406fc78（2026-12-03）
+
+上游以 GNU General Public License v3.0 发布，本插件同样以 GPL-3.0-only 发布，
+完整条款见同目录的 LICENSE。封面风格的构图、配色与排版设计源自上游，
+渲染代码由 Python/Pillow 改写为 Rust 并编译为 WebAssembly 组件。
+
+assets/fonts/ 下的字体各自遵循其许可证（见同目录的 *-OFL.txt 与 README.md）。

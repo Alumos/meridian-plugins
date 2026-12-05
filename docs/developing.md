@@ -1,0 +1,175 @@
+# 插件开发指南
+
+Meridian 插件是一个 WebAssembly 组件（`wasm32-wasip2`），在 Meridian 的 Wasmtime 沙箱里运行。插件只能通过 `wit/meridian-plugin.wit` 里声明的接口和外界打交道，而且只能用到 `plugin.toml` 里申请过、用户安装时确认过的权限。
+
+本指南以 Rust 为例。理论上任何能产出 WASI 0.2 组件的语言都可以，但目前只有 Rust 经过验证。
+
+## 从模板开始
+
+```bash
+cp -r template plugins/my-plugin
+```
+
+然后修改：
+
+1. `plugins/my-plugin/Cargo.toml`：把 `name` 改成 `meridian-plugin-my-plugin`；
+2. `plugins/my-plugin/src/lib.rs`：把 `path: "../wit"` 改成 `path: "../../wit"`；
+3. `plugins/my-plugin/plugin.toml`：改 `id`、`name`、`description`、`author`、`license`、`homepage` 和权限；
+4. `plugins/my-plugin/ui/schema.json`：设置页表单。
+
+`cargo xtask build` 会编译 `plugins/` 下的每个插件，`cargo xtask package` 会把它们打包进 `dist/` 并重写 `index.json`。`template/` 只用来编译检查，不会被打包。
+
+## plugin.toml
+
+```toml
+[plugin]
+id = "com.example.hello"        # 反向域名，全局唯一，发布后不要改
+name = "示例插件"
+version = "0.1.0"               # semver；相同版本号不会被当作更新
+api_version = "1.0"             # WIT 接口的主版本，目前是 1.0
+runtime = "wasm"
+entry = "plugin.wasm"           # 固定值，打包时由 xtask 生成
+capabilities = ["task"]         # 插件导出了哪些接口，见下表
+allow_clone = true              # 用户能否建多个实例（例如多个通知渠道）
+min_meridian_version = "0.1.0"  # 低于这个版本的 Meridian 不允许安装
+description = "一句话说明"
+author = "Your Name"
+license = "MIT OR Apache-2.0"   # SPDX 表达式
+homepage = "https://github.com/you/your-plugins"
+
+[permissions]
+http_domains = ["api.example.com"]  # 允许访问的固定域名
+config_domains = ["server_url"]     # 设置项里用户填写的地址，运行时放行其域名
+events = []
+secrets = ["api_key"]               # 加密保存的密钥，由 secret_input 字段写入
+library = []                        # "read"：读取媒体库与图片；"cover"：更换媒体库封面
+
+[ui]
+schema = "ui/schema.json"
+```
+
+插件不能访问没有声明的域名、密钥和媒体库，宿主会直接拒绝调用。权限会在安装确认框里逐条展示给用户，所以只申请真正需要的。
+
+### capabilities 与 WIT world
+
+`wit_bindgen::generate!` 选用的 world 决定插件导出什么，`capabilities` 要与之对应：
+
+| world | capabilities | 用途 |
+| --- | --- | --- |
+| `task-plugin` / `task-ui-plugin` | `task` | 由「自动化」工作流里的「运行插件任务」节点触发 |
+| `library-plugin` | `task` | 同上，并可读取媒体库、读取插件包内的资源文件 |
+| `notifier-plugin` | `notifier` | 通知渠道 |
+| `search-plugin` | `search` | 资源搜索 |
+| `downloader-plugin` | `downloader` | 下载器 |
+| `subtitle-danmaku-plugin` | `subtitle-danmaku` | 字幕与弹幕 |
+| `browse-plugin` | `browse` | 浏览远程目录 |
+
+带 `-ui` 或导出 `ui-actions` 的 world，可以响应设置页上的按钮。
+
+## 宿主接口
+
+| 接口 | 作用 | 限制 |
+| --- | --- | --- |
+| `host-config` | 读取实例设置（JSON 对象） | 不含密钥 |
+| `host-secrets` | 读写声明过的密钥 | 只能按名字读取，无法枚举 |
+| `host-http` | 发 HTTP 请求 | 只能访问 `http_domains` 和 `config_domains` 放行的域名；单次超时最多 15 秒 |
+| `host-kv` | 每个实例独立的键值存储 | 键 ≤256 字节，值 ≤64 KiB |
+| `host-log` | 写日志 | 每次调用最多 64 条，每条最多 1024 字 |
+| `host-library` | 列出媒体库与作品、读取海报剧照、更换媒体库封面 | 需要 `library` 权限；每次最多列 100 部作品；`read-image` 返回 JPEG，宽度 16–1920，每次调用最多读 240 张；封面 ≤24 MiB，只能是 JPEG / PNG / GIF / WebP |
+| `host-assets` | 读取插件包 `assets/` 里的文件 | 单个 ≤32 MiB，每次调用合计 ≤128 MiB |
+
+每次调用都有资源预算。默认预算为 5000 万 fuel、64 MiB 内存、16 个 HTTP 请求和 30 秒。声明了 `library` 权限的插件放宽到 6000 亿 fuel、512 MiB 内存、64 个请求和 10 分钟，足够做图像处理。
+
+## 设置页（ui/schema.json）
+
+设置页由 Meridian 按 schema 渲染，插件不提供任何前端代码。
+
+```json
+{
+  "schema_version": "1.0",
+  "sections": [
+    {
+      "title": "连接",
+      "fields": [
+        { "type": "select", "key": "mode", "label": "模式", "default": "a",
+          "options": [{ "value": "a", "label": "A" }, { "value": "b", "label": "B" }] },
+        { "type": "text_input", "key": "server_url", "label": "地址", "placeholder": "http://..." },
+        { "type": "secret_input", "key": "api_key", "label": "API 密钥", "vault_secret": "api_key",
+          "visible_when": { "key": "mode", "in": ["b"] } },
+        { "type": "number_input", "key": "limit", "label": "数量", "default": 10 },
+        { "type": "toggle", "key": "enabled_x", "label": "开关", "default": true }
+      ],
+      "actions": [{ "id": "test", "label": "测试连接", "style": "primary" }]
+    }
+  ]
+}
+```
+
+- `secret_input` 的值写入加密凭据库，插件通过 `host-secrets` 读取，`vault_secret` 必须出现在 `permissions.secrets` 里；
+- 点击按钮会调用插件的 `handle-action(id, payload)`，返回的字符串直接显示在按钮下方。
+
+## 资源文件
+
+插件包里的 `assets/` 目录会原样分发，插件用 `host-assets` 的 `read-asset("fonts/x.otf")` 读取，适合放字体、模板和小模型。请确认这些文件允许再分发，并把来源和授权写在该目录的 README 里。
+
+## 测试
+
+把与宿主无关的逻辑（解析、渲染、计算）写成普通 Rust 模块，在本机用 `cargo test` 跑。只把调用宿主接口的部分放进 `#[cfg(target_arch = "wasm32")]` 里。`plugins/media-cover` 就是这样组织的：
+
+- `src/settings.rs`、`src/render.rs` 等都在本机测试；
+- `examples/preview.rs` 可以用本地图片直接渲染出封面，方便查看效果。
+
+要在 Meridian 里联调，先打包并开一个静态服务：
+
+```bash
+cargo xtask package --base-url http://127.0.0.1:8092/dist
+python3 -m http.server 8092 --bind 127.0.0.1
+```
+
+然后在 Meridian 的「插件中心 → 插件仓库」里添加 `http://127.0.0.1:8092/index.json`。
+
+## 插件包与索引
+
+`cargo xtask package` 为每个插件生成 `<id>-<version>.tar.gz`，内容如下：
+
+```
+plugin.toml
+plugin.wasm
+ui/schema.json
+assets/**
+LICENSE* / NOTICE* / README.md
+```
+
+打包结果是可复现的：文件排序固定，时间戳归零。安装时 Meridian 会校验 `index.json` 里的 SHA-256，校验不一致就拒绝安装。插件包下载最大 64 MiB，解压后最多 2000 个文件、256 MiB。
+
+`index.json`（schema 1）的格式：
+
+```json
+{
+  "schema": 1,
+  "name": "仓库名",
+  "plugins": [
+    {
+      "id": "com.example.hello", "name": "示例插件", "version": "0.1.0",
+      "description": "…", "author": "…", "license": "MIT", "homepage": "…",
+      "api_version": "1.0", "min_meridian_version": "0.1.0",
+      "capabilities": ["task"], "permissions": { "http_domains": [], "…": [] },
+      "package_url": "https://…/com.example.hello-0.1.0.tar.gz",
+      "sha256": "…", "size": 12345
+    }
+  ]
+}
+```
+
+## 发布自己的插件仓库
+
+1. Fork 本仓库，删掉 `plugins/` 下不需要的插件；
+2. 把 `market.toml` 改成你自己的仓库名和下载地址（`https://github.com/<you>/<repo>/releases/download/packages`）；
+3. 推送到 `main`。`.github/workflows/release.yml` 会编译、测试、打包，把插件包上传到名为 `packages` 的 Release，再把新的 `index.json` 提交回 `main`；
+4. 在 Meridian 里添加 `<you>/<repo>`。
+
+要发布新版本，提高 `plugin.toml` 里的 `version` 再推送即可。已安装旧版本的用户会在插件仓库里看到「更新」按钮，更新时实例和设置都会保留。
+
+## 接口版本
+
+`wit/meridian-plugin.wit` 与 Meridian 内置的那份保持一致。1.x 版本只做向后兼容的增加，旧插件不需要重新编译。如果插件用到了较新的接口，请把 `min_meridian_version` 设为首个提供这些接口的 Meridian 版本。
