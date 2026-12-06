@@ -256,6 +256,12 @@ interface event-hook {
     on-event: func(evt: sanitized-event) -> result<_, plugin-error>;
 }
 
+/// A declarative visual theme; the host validates every value before use.
+interface theme {
+    use types.{plugin-error};
+    resolve-theme: func(mode: string) -> result<string, plugin-error>;
+}
+
 interface ui-actions {
     use types.{plugin-error};
     handle-action: func(action-id: string, payload-json: string) -> result<string, plugin-error>;
@@ -287,6 +293,7 @@ world meridian-plugin {
     export notifier;
     export task;
     export event-hook;
+    export theme;
 }
 
 world notifier-plugin {
@@ -365,5 +372,11 @@ world library-event-plugin {
     import host-assets;
     export task;
     export event-hook;
+    export ui-actions;
+}
+
+world theme-plugin {
+    include imports;
+    export theme;
     export ui-actions;
 }

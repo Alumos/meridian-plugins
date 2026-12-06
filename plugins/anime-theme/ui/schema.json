@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.0",
+  "sections": [
+    {
+      "title": "主题风格",
+      "fields": [
+        { "type": "select", "key": "palette", "label": "日系配色", "default": "sakura", "options": [
+          { "value": "sakura", "label": "樱花物语 · 樱粉晴空" },
+          { "value": "sky", "label": "晴空海风 · 苍穹薄荷" },
+          { "value": "twilight", "label": "黄昏绯云 · 夕照堇紫" }
+        ] },
+        { "type": "select", "key": "button_style", "label": "按钮风格", "default": "anime", "options": [
+          { "value": "anime", "label": "二次元渐变按钮" },
+          { "value": "default", "label": "保留默认按钮样式" }
+        ] },
+        { "type": "number_input", "key": "glass_blur", "label": "毛玻璃模糊度（px）", "default": 24 }
+      ]
+    },
+    {
+      "title": "动态壁纸",
+      "fields": [
+        { "type": "toggle", "key": "wallpaper_enabled", "label": "启用二次元动态壁纸", "default": true },
+        { "type": "text_input", "key": "wallpaper_url", "label": "自定义 HTTPS 壁纸地址", "default": "", "placeholder": "留空使用 https://www.loliapi.com/acg/" },
+        { "type": "number_input", "key": "wallpaper_opacity", "label": "壁纸不透明度（10–90%）", "default": 38 },
+        { "type": "number_input", "key": "wallpaper_blur", "label": "壁纸柔化（px）", "default": 2 }
+      ],
+      "actions": [{ "id": "refresh_wallpaper", "label": "换一张壁纸", "style": "primary" }]
+    }
+  ]
+}

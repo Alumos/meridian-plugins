@@ -175,3 +175,9 @@ LICENSE* / NOTICE* / README.md
 ## 接口版本
 
 `wit/meridian-plugin.wit` 与 Meridian 内置的那份保持一致。1.x 版本只做向后兼容的增加，旧插件不需要重新编译。如果插件用到了较新的接口，请把 `min_meridian_version` 设为首个提供这些接口的 Meridian 版本。
+
+## 全局外观主题（`theme`）
+
+[二次元全局主题](../plugins/anime-theme/README.md) 是一个最小的 Rust/WASM 参考。清单声明 `capabilities = ["theme"]`，并使用 `theme-plugin` world 实现 `resolve-theme`。输出声明式 JSON：全局及明暗色板、宿主内置按钮风格、玻璃参数、可选 HTTPS 壁纸。宿主只接受已知外观变量和受限值，不执行插件提供的 CSS 或脚本。
+
+壁纸由宿主经同源接口代理，初始 URL 和重定向目标必须在批准域名内；失败时不影响基础主题。启用时生效，关闭时宿主移除所有插件外观参数。最低宿主版本为 `0.1.9`。
