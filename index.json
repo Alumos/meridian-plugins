@@ -3,6 +3,31 @@
   "plugins": [
     {
       "api_version": "1.0",
+      "author": "Alumos",
+      "capabilities": [
+        "browse"
+      ],
+      "description": "在发现页按星期看正在播出的动画，不需要账号。",
+      "homepage": "https://github.com/Alumos/meridian-plugins/tree/main/plugins/bangumi-calendar",
+      "id": "org.meridian.bangumi-calendar",
+      "license": "MIT OR Apache-2.0",
+      "min_meridian_version": "0.1.7",
+      "name": "Bangumi 新番日历",
+      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.bangumi-calendar-0.1.0.tar.gz",
+      "permissions": {
+        "config_domains": [],
+        "http_domains": [
+          "api.bgm.tv"
+        ],
+        "library": [],
+        "secrets": []
+      },
+      "sha256": "9d68b97fe754227ada6060348d7e52df9d31090bede16ec1cb061f8e541bc3a3",
+      "size": 63606,
+      "version": "0.1.0"
+    },
+    {
+      "api_version": "1.0",
       "author": "Alumos；风格设计源自 wio-ki/MoviePilot-Plugins",
       "capabilities": [
         "task"
@@ -27,9 +52,62 @@
           "server_api_key"
         ]
       },
-      "sha256": "9c54a62cba97d87b5b290ae8bef033ed8403072bae32aae457a9a9ab3083c6ae",
-      "size": 16252151,
+      "sha256": "6fabbac0798e963758797f337ed10add19f202145590c0f67c7784a5dcc18bf8",
+      "size": 16252164,
       "version": "0.1.2"
+    },
+    {
+      "api_version": "1.0",
+      "author": "Alumos",
+      "capabilities": [
+        "search"
+      ],
+      "description": "通过蜜柑计划 RSS 查找动画资源，可按字幕组筛选。",
+      "homepage": "https://github.com/Alumos/meridian-plugins/tree/main/plugins/mikan-search",
+      "id": "org.meridian.mikan",
+      "license": "MIT OR Apache-2.0",
+      "min_meridian_version": "0.1.0",
+      "name": "蜜柑计划搜索",
+      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.mikan-0.1.0.tar.gz",
+      "permissions": {
+        "config_domains": [],
+        "http_domains": [
+          "mikanani.me",
+          "mikanime.tv"
+        ],
+        "library": [],
+        "secrets": []
+      },
+      "sha256": "0abb1829a0a2f7d92064d9c0716fb8f9fb4775abff3fa9124e074fbd04cad00c",
+      "size": 138811,
+      "version": "0.1.0"
+    },
+    {
+      "api_version": "1.0",
+      "author": "Alumos",
+      "capabilities": [
+        "downloader"
+      ],
+      "description": "将资源交给自建 Transmission 下载，并向 Meridian 回报进度。",
+      "homepage": "https://github.com/Alumos/meridian-plugins/tree/main/plugins/transmission",
+      "id": "org.meridian.transmission",
+      "license": "MIT OR Apache-2.0",
+      "min_meridian_version": "0.1.0",
+      "name": "Transmission 下载",
+      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.transmission-0.1.0.tar.gz",
+      "permissions": {
+        "config_domains": [
+          "base_url"
+        ],
+        "http_domains": [],
+        "library": [],
+        "secrets": [
+          "password"
+        ]
+      },
+      "sha256": "c7a5a21e70508e98a95588d2b95cfa909fa7edac1cf4bbaef8beb2d8fe33b9b4",
+      "size": 132394,
+      "version": "0.1.0"
     }
   ],
   "schema": 1
