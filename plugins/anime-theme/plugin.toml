@@ -1,7 +1,7 @@
 [plugin]
 id = "org.meridian.anime-theme"
 name = "二次元全局主题"
-version = "0.1.1"
+version = "0.1.2"
 api_version = "1.0"
 runtime = "wasm"
 entry = "plugin.wasm"
@@ -14,8 +14,8 @@ homepage = "https://github.com/Alumos/meridian-plugins/tree/main/plugins/anime-t
 description = "日系配色、毛玻璃、渐变按钮与 loliapi 随机壁纸；也可作为 Rust 全局主题插件的开发示例。"
 
 [permissions]
-http_domains = ["www.loliapi.com", "eo-img.loliapi.com", "eo-img.loliapi.cn", "eo-img.iloli.love", "eo-img.mint.ac.cn", "eo-img.20240828.xyz", "eo-img.544521.xyz", "eo-img.521799.xyz"]
-config_domains = ["wallpaper_url"]
+http_domains = ["www.loliapi.com", "eo-img.loliapi.com", "eo-img.loliapi.cn", "eo-img.iloli.love", "eo-img.mint.ac.cn", "eo-img.20240828.xyz", "eo-img.544521.xyz", "eo-img.521799.xyz", "i.loli.net"]
+config_domains = ["wallpaper_url", "wallpaper_cdn_url"]
 events = []
 secrets = []
 

@@ -21,6 +21,7 @@
       "fields": [
         { "type": "toggle", "key": "wallpaper_enabled", "label": "启用二次元动态壁纸", "default": true },
         { "type": "text_input", "key": "wallpaper_url", "label": "自定义 HTTPS 壁纸地址", "default": "", "placeholder": "留空使用 https://www.loliapi.com/acg/" },
+        { "type": "text_input", "key": "wallpaper_cdn_url", "label": "自定义壁纸跳转图床地址（可选）", "default": "", "placeholder": "壁纸接口会 302 跳转时填写，如 https://i.loli.net" },
         { "type": "number_input", "key": "wallpaper_opacity", "label": "壁纸不透明度（10–90%）", "default": 38 },
         { "type": "number_input", "key": "wallpaper_blur", "label": "壁纸柔化（px）", "default": 2 }
       ],
