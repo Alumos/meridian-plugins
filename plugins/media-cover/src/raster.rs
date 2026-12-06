@@ -382,3 +382,175 @@ mod tests {
         assert_eq!(out.dimensions(), (50, 80));
     }
 }
+
+/// Resizes without changing the colour space.
+pub fn resize_rgb(img: &RgbImage, w: u32, h: u32) -> RgbImage {
+    imageops::resize(img, w.max(1), h.max(1), FilterType::Triangle)
+}
+
+/// Zooms in and pans over the available crop, with pan in -1..=1.
+pub fn slid(img: &RgbImage, zoom: f32, pan_x: f32, pan_y: f32) -> RgbImage {
+    let (w, h) = img.dimensions();
+    let zoom = zoom.max(1.0);
+    let (cw, ch) = (
+        ((w as f32 / zoom).round() as u32).max(1),
+        ((h as f32 / zoom).round() as u32).max(1),
+    );
+    let x = ((w - cw) as f32 * clamp01(pan_x * 0.5 + 0.5)).round() as u32;
+    let y = ((h - ch) as f32 * clamp01(pan_y * 0.5 + 0.5)).round() as u32;
+    imageops::resize(
+        &imageops::crop_imm(img, x, y, cw, ch).to_image(),
+        w,
+        h,
+        FilterType::Triangle,
+    )
+}
+
+pub fn rounded_card(img: &RgbImage, radius: f32) -> RgbaImage {
+    let mask = rounded_mask(img.width(), img.height(), radius);
+    RgbaImage::from_fn(img.width(), img.height(), |x, y| {
+        let [r, g, b] = img.get_pixel(x, y).0;
+        Rgba([r, g, b, mask.get_pixel(x, y)[0]])
+    })
+}
+
+/// Rotates around the layer centre, sampling premultiplied colour across transparent edges.
+pub fn rotate_rgba(src: &RgbaImage, deg: f32) -> RgbaImage {
+    if deg.abs() < 0.001 {
+        return src.clone();
+    }
+    let (sin, cos) = deg.to_radians().sin_cos();
+    let (sw, sh) = (src.width() as f32, src.height() as f32);
+    let w = (sw * cos.abs() + sh * sin.abs()).ceil() as u32;
+    let h = (sw * sin.abs() + sh * cos.abs()).ceil() as u32;
+    RgbaImage::from_fn(w, h, |x, y| {
+        let (x, y) = (
+            x as f32 + 0.5 - w as f32 / 2.0,
+            y as f32 + 0.5 - h as f32 / 2.0,
+        );
+        let sx = cos * x + sin * y + (sw - 1.0) / 2.0;
+        let sy = cos * y - sin * x + (sh - 1.0) / 2.0;
+        let (bx, by) = (sx.floor() as i32, sy.floor() as i32);
+        let (fx, fy) = (sx - bx as f32, sy - by as f32);
+        let mut rgba = [0.0; 4];
+        for (dy, v) in [(0, 1.0 - fy), (1, fy)] {
+            for (dx, u) in [(0, 1.0 - fx), (1, fx)] {
+                let (ix, iy) = ((bx + dx) as u32, (by + dy) as u32);
+                if ix < src.width() && iy < src.height() {
+                    let p = src.get_pixel(ix, iy);
+                    let a = u * v * f32::from(p[3]);
+                    rgba[3] += a;
+                    for c in 0..3 {
+                        rgba[c] += a * f32::from(p[c]);
+                    }
+                }
+            }
+        }
+        let a = rgba[3];
+        if a == 0.0 {
+            Rgba([0; 4])
+        } else {
+            Rgba([
+                to_u8(rgba[0] / a),
+                to_u8(rgba[1] / a),
+                to_u8(rgba[2] / a),
+                to_u8(a),
+            ])
+        }
+    })
+}
+
+pub fn card_with_shadow(
+    img: &RgbImage,
+    radius: f32,
+    border_alpha: f32,
+    shadow_sigma: f32,
+    shadow_alpha: f32,
+    pad: u32,
+) -> RgbaImage {
+    let (w, h) = img.dimensions();
+    let mask = rounded_mask(w, h, radius);
+    let mut out = colored(&shadow(&mask, shadow_sigma, pad), [0, 0, 0], shadow_alpha);
+    let offset = pad as i32;
+    over_rgba(&mut out, &rounded_card(img, radius), offset, offset);
+    if border_alpha > 0.0 {
+        let edge = colored(
+            &rounded_border(w, h, radius, (h as f32 * 0.006).round().max(1.0)),
+            [255, 255, 255],
+            border_alpha,
+        );
+        over_rgba(&mut out, &edge, offset, offset);
+    }
+    out
+}
+
+pub fn arch_mask(w: u32, h: u32, arch_ratio: f32) -> GrayImage {
+    let rx = w as f32 * 0.5;
+    let ry = (w as f32 * arch_ratio).clamp(1.0, h.max(1) as f32);
+    GrayImage::from_fn(w, h, |x, y| {
+        let x = (x as f32 + 0.5 - rx) / rx.max(1.0);
+        let y = ((ry - y as f32 - 0.5) / ry).max(0.0);
+        Luma([to_u8(
+            255.0 * clamp01(0.5 + (1.0 - x.hypot(y)) * rx.min(ry)),
+        )])
+    })
+}
+
+fn over_pixel(dst: &mut Rgba<u8>, color: Color, alpha: f32) {
+    let sa = clamp01(alpha);
+    let keep = f32::from(dst[3]) / 255.0 * (1.0 - sa);
+    let a = sa + keep;
+    if a > 0.0 {
+        for c in 0..3 {
+            dst[c] = to_u8((f32::from(color[c]) * sa + f32::from(dst[c]) * keep) / a);
+        }
+        dst[3] = to_u8(a * 255.0);
+    }
+}
+
+pub fn draw_rect_rgba(
+    dst: &mut RgbaImage,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    color: Color,
+    alpha: f32,
+) {
+    for y in y0.max(0)..y1.min(dst.height() as i32) {
+        for x in x0.max(0)..x1.min(dst.width() as i32) {
+            over_pixel(dst.get_pixel_mut(x as u32, y as u32), color, alpha);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn draw_line_rgba(
+    dst: &mut RgbaImage,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    thickness: f32,
+    color: Color,
+    alpha: f32,
+) {
+    let (dx, dy) = (x1 - x0, y1 - y0);
+    let len2 = dx * dx + dy * dy;
+    let r = thickness / 2.0;
+    let pad = r + 1.0;
+    for y in ((y0.min(y1) - pad).floor() as i32).max(0)
+        ..((y0.max(y1) + pad).ceil() as i32).min(dst.height() as i32)
+    {
+        for x in ((x0.min(x1) - pad).floor() as i32).max(0)
+            ..((x0.max(x1) + pad).ceil() as i32).min(dst.width() as i32)
+        {
+            let (px, py) = (x as f32 + 0.5 - x0, y as f32 + 0.5 - y0);
+            let t = clamp01((px * dx + py * dy) / len2.max(0.0001));
+            let a = clamp01(r + 0.5 - (px - dx * t).hypot(py - dy * t));
+            if a > 0.0 {
+                over_pixel(dst.get_pixel_mut(x as u32, y as u32), color, a * alpha);
+            }
+        }
+    }
+}

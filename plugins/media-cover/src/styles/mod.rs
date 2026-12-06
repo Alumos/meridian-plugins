@@ -4,9 +4,12 @@
 //! Compositions, timings and type specs follow wio-ki/MoviePilot-Plugins
 //! `style/covers.py`, `style/poster_covers.py` and `style/catalog.py` (GPL-3.0).
 
+mod covers;
 mod diptych;
+mod extra;
 mod gallery;
 mod not_found;
+mod poster;
 
 use image::{GrayImage, Luma, RgbImage, RgbaImage};
 
@@ -16,6 +19,7 @@ use crate::text::{self, Align, Face, Fonts, Paragraph, Run};
 pub const GHOST_WHITE: Color = [248, 248, 255];
 pub const SILVER: Color = [198, 203, 210];
 pub const INK: Color = [15, 15, 17];
+pub const MINT: Color = [88, 221, 163];
 
 /// Artwork of one title. At least one of the two is set.
 pub struct Picture {
@@ -49,18 +53,61 @@ pub struct Title {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StyleId {
     Gallery,
+    Titan,
     NotFound,
+    Trailer,
+    Surround,
+    Depth,
+    Detail,
+    Fan,
+    Lenticular,
     Diptych,
+    MoonGate,
+    Hanging,
+    Aperture,
+    LayerCard,
+    Filmstrip,
+    Gaze,
 }
 
 impl StyleId {
-    pub const ALL: [Self; 3] = [Self::Gallery, Self::NotFound, Self::Diptych];
+    pub const ALL: [Self; 16] = [
+        Self::Gallery,
+        Self::Titan,
+        Self::NotFound,
+        Self::Trailer,
+        Self::Surround,
+        Self::Depth,
+        Self::Detail,
+        Self::Fan,
+        Self::Lenticular,
+        Self::Diptych,
+        Self::MoonGate,
+        Self::Hanging,
+        Self::Aperture,
+        Self::LayerCard,
+        Self::Filmstrip,
+        Self::Gaze,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
             Self::Gallery => "gallery",
+            Self::Titan => "titan",
             Self::NotFound => "not_found",
+            Self::Trailer => "trailer",
+            Self::Surround => "surround",
+            Self::Depth => "depth",
+            Self::Detail => "detail",
+            Self::Fan => "fan",
+            Self::Lenticular => "lenticular",
             Self::Diptych => "diptych",
+            Self::MoonGate => "moon_gate",
+            Self::Hanging => "hanging",
+            Self::Aperture => "aperture",
+            Self::LayerCard => "layer_card",
+            Self::Filmstrip => "filmstrip",
+            Self::Gaze => "gaze",
         }
     }
 
@@ -71,8 +118,21 @@ impl StyleId {
     pub fn label(self) -> &'static str {
         match self {
             Self::Gallery => "序幕",
+            Self::Titan => "巨幕",
             Self::NotFound => "404",
+            Self::Trailer => "预告",
+            Self::Surround => "环幕",
+            Self::Depth => "景深",
+            Self::Detail => "详情",
+            Self::Fan => "扇面",
+            Self::Lenticular => "百叶",
             Self::Diptych => "对开",
+            Self::MoonGate => "月洞",
+            Self::Hanging => "展墙",
+            Self::Aperture => "焦距",
+            Self::LayerCard => "叠影",
+            Self::Filmstrip => "胶卷",
+            Self::Gaze => "窥视",
         }
     }
 
@@ -80,14 +140,35 @@ impl StyleId {
     pub fn slots(self) -> usize {
         match self {
             Self::Gallery => 6,
+            Self::Titan => 4,
             Self::NotFound => 4,
+            Self::Trailer => 4,
+            Self::Surround => 6,
+            Self::Depth => 5,
+            Self::Detail => 6,
+            Self::Fan => 8,
+            Self::Lenticular => 3,
             Self::Diptych => 3,
+            Self::MoonGate => 3,
+            Self::Hanging => 3,
+            Self::Aperture => 4,
+            Self::LayerCard => 3,
+            Self::Filmstrip => 4,
+            Self::Gaze => 4,
         }
     }
 
-    /// Whether the style shows whole vertical posters (else wide backdrops).
+    /// Whether the style prioritizes whole vertical posters over backdrops.
     pub fn wants_posters(self) -> bool {
-        self == Self::Diptych
+        matches!(
+            self,
+            Self::Fan
+                | Self::Lenticular
+                | Self::Diptych
+                | Self::MoonGate
+                | Self::Hanging
+                | Self::LayerCard
+        )
     }
 }
 
@@ -229,8 +310,21 @@ pub trait Style {
 pub fn build(id: StyleId, ctx: &Ctx) -> Box<dyn Style> {
     match id {
         StyleId::Gallery => Box::new(gallery::Gallery::new(ctx)),
+        StyleId::Titan => Box::new(covers::Titan::new(ctx)),
         StyleId::NotFound => Box::new(not_found::NotFound::new(ctx)),
+        StyleId::Trailer => Box::new(covers::Trailer::new(ctx)),
+        StyleId::Surround => Box::new(covers::Surround::new(ctx)),
+        StyleId::Depth => Box::new(covers::Depth::new(ctx)),
+        StyleId::Detail => Box::new(covers::Detail::new(ctx)),
+        StyleId::Fan => Box::new(covers::Fan::new(ctx)),
+        StyleId::Lenticular => Box::new(poster::Lenticular::new(ctx)),
         StyleId::Diptych => Box::new(diptych::Diptych::new(ctx)),
+        StyleId::MoonGate => Box::new(poster::MoonGate::new(ctx)),
+        StyleId::Hanging => Box::new(poster::Hanging::new(ctx)),
+        StyleId::Aperture => Box::new(extra::Aperture::new(ctx)),
+        StyleId::LayerCard => Box::new(extra::LayerCard::new(ctx)),
+        StyleId::Filmstrip => Box::new(extra::Filmstrip::new(ctx)),
+        StyleId::Gaze => Box::new(extra::Gaze::new(ctx)),
     }
 }
 
@@ -251,6 +345,17 @@ pub fn ease_in_out(v: f32) -> f32 {
 
 pub fn ease_out(v: f32) -> f32 {
     1.0 - (1.0 - raster::clamp01(v)).powi(3)
+}
+
+pub fn ease_back(v: f32, overshoot: f32) -> f32 {
+    let x = raster::clamp01(v) - 1.0;
+    1.0 + (overshoot + 1.0) * x.powi(3) + overshoot * x.powi(2)
+}
+
+pub fn alpha_of(layer: &RgbaImage) -> GrayImage {
+    GrayImage::from_fn(layer.width(), layer.height(), |x, y| {
+        Luma([layer.get_pixel(x, y)[3]])
+    })
 }
 
 /// Splits the loop into `count` beats that hold, then transition:
@@ -365,4 +470,68 @@ pub fn gradient(mask: &GrayImage, left: Color, right: Color) -> RgbaImage {
         let c = raster::mix(left, right, x as f32 / w as f32);
         image::Rgba([c[0], c[1], c[2], mask.get_pixel(x, y)[0]])
     })
+}
+
+/// Fits a paragraph to `width`, shrinking until it is at most `height` tall.
+pub fn bounded(f: impl Fn(f32) -> Paragraph, height: f32) -> Paragraph {
+    let mut factor = 1.0;
+    let mut p = f(factor);
+    while p.ink_height > height && factor > 0.05 {
+        factor *= 0.9;
+        p = f(factor);
+    }
+    p
+}
+
+pub fn choose_poster_hues(ctx: &Ctx, count: usize) -> (Vec<f32>, Vec<f32>) {
+    use crate::color::{self, hue_distance};
+    const GAP: f32 = 50.0;
+    let is_light = |hue: f32| (65.0..135.0).contains(&hue.rem_euclid(360.0));
+    let peaks: Vec<Vec<(f32, f32, f32)>> = (0..count)
+        .map(|i| color::hue_peaks(ctx.picture(i).poster(), 3))
+        .collect();
+    let vivids = peaks
+        .iter()
+        .map(|p| {
+            p.first()
+                .map_or(0.8, |top| ((top.1 - 0.12) / 0.5).clamp(0.72, 1.0))
+        })
+        .collect();
+    let mut hues: Vec<f32> = Vec::new();
+    for (i, options) in peaks.iter().enumerate() {
+        let mut avoid: Vec<f32> = hues.last().copied().into_iter().collect();
+        if i == count - 1 && count >= 3 {
+            avoid.push(hues[0]);
+        }
+        if let Some(fit) = options
+            .iter()
+            .map(|o| o.0)
+            .find(|&h| avoid.iter().all(|&a| hue_distance(h, a) >= GAP))
+        {
+            hues.push(fit);
+            continue;
+        }
+        let want = options.first().map_or_else(
+            || hues.last().map_or(250.0, |h| (h + 150.0) % 360.0),
+            |o| o.0,
+        );
+        let light_before = hues.last().is_some_and(|&h| is_light(h));
+        let pick = (0..72)
+            .map(|k| (want + k as f32 * 5.0) % 360.0)
+            .filter(|&h| avoid.iter().all(|&a| hue_distance(h, a) >= GAP))
+            .min_by(|&a, &b| {
+                let cost = |h: f32| {
+                    hue_distance(h, want)
+                        + if light_before && is_light(h) {
+                            30.0
+                        } else {
+                            0.0
+                        }
+                };
+                cost(a).total_cmp(&cost(b))
+            })
+            .unwrap_or(want);
+        hues.push(pick);
+    }
+    (hues, vivids)
 }

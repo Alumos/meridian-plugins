@@ -2,7 +2,9 @@
 
 use image::{GrayImage, Luma, RgbImage, RgbaImage};
 
-use super::{Ctx, GHOST_WHITE, Style, TypeSpec, beats, ease_in_out, play_chip, tag, text_layer};
+use super::{
+    Ctx, GHOST_WHITE, Style, TypeSpec, alpha_of, beats, ease_in_out, play_chip, tag, text_layer,
+};
 use crate::raster;
 use crate::text::{Align, Face};
 
@@ -84,12 +86,6 @@ impl Gallery {
         let limit = self.w as f32 - self.block_right - self.w as f32 * 0.024;
         (strip as f32 * self.rest_w + self.w as f32 * 0.024 - self.margin).min(limit)
     }
-}
-
-fn alpha_of(layer: &RgbaImage) -> GrayImage {
-    GrayImage::from_fn(layer.width(), layer.height(), |x, y| {
-        Luma([layer.get_pixel(x, y)[3]])
-    })
 }
 
 /// Main title over a row of play key + sub-title tag: (layer, margin, ink height).

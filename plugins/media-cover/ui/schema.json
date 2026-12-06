@@ -9,8 +9,21 @@
           "options": [
             { "value": "rotate", "label": "轮换" },
             { "value": "gallery", "label": "序幕" },
+            { "value": "titan", "label": "巨幕" },
             { "value": "not_found", "label": "404" },
-            { "value": "diptych", "label": "对开" }
+            { "value": "trailer", "label": "预告" },
+            { "value": "surround", "label": "环幕" },
+            { "value": "depth", "label": "景深" },
+            { "value": "detail", "label": "详情" },
+            { "value": "fan", "label": "扇面" },
+            { "value": "lenticular", "label": "百叶" },
+            { "value": "diptych", "label": "对开" },
+            { "value": "moon_gate", "label": "月洞" },
+            { "value": "hanging", "label": "展墙" },
+            { "value": "aperture", "label": "焦距" },
+            { "value": "layer_card", "label": "叠影" },
+            { "value": "filmstrip", "label": "胶卷" },
+            { "value": "gaze", "label": "窥视" }
           ]
         },
         {

@@ -3,12 +3,13 @@
 
 use image::{GrayImage, Luma, RgbImage, RgbaImage};
 
-use super::{Ctx, Style, TypeSpec, ease_in_out, ease_out, gradient, text_layer};
-use crate::color::{self, hue_distance, oklch};
+use super::{
+    Ctx, Style, TypeSpec, bounded, choose_poster_hues, ease_in_out, ease_out, gradient, text_layer,
+};
+use crate::color::oklch;
 use crate::raster::{self, Color};
 use crate::text::{Align, Face, Paragraph};
 
-const GAP: f32 = 50.0;
 const PARALLAX: f32 = 0.28;
 /// Hues (yellow, yellow-green) that turn muddy when dark: light blocks, dark text.
 const LIGHT: (f32, f32) = (65.0, 135.0);
@@ -56,24 +57,13 @@ fn is_light(hue: f32) -> bool {
     (LIGHT.0..LIGHT.1).contains(&hue.rem_euclid(360.0))
 }
 
-/// Fits a paragraph to `width`, shrinking until it is at most `height` tall.
-fn bounded(f: impl Fn(f32) -> Paragraph, height: f32) -> Paragraph {
-    let mut factor = 1.0;
-    let mut p = f(factor);
-    while p.ink_height > height && factor > 0.05 {
-        factor *= 0.9;
-        p = f(factor);
-    }
-    p
-}
-
 impl Diptych {
     pub fn new(ctx: &Ctx) -> Self {
         let (w, h, s) = (ctx.w, ctx.h, ctx.s());
         let count = ctx.pictures.len().clamp(1, 3);
         let left_w = ((h as f32 * 2.0 / 3.0).round() as u32).min(w - 1);
         let panel_w = w - left_w;
-        let (hues, vivids) = choose_hues(ctx, count);
+        let (hues, vivids) = choose_poster_hues(ctx, count);
         let light: Vec<bool> = hues.iter().map(|&h| is_light(h)).collect();
 
         let text_x = left_w as f32 + 132.0 * s;
@@ -319,56 +309,6 @@ impl Diptych {
 }
 
 /// Block hues from each poster's own dominant colours, neighbours at least `GAP` apart.
-fn choose_hues(ctx: &Ctx, count: usize) -> (Vec<f32>, Vec<f32>) {
-    let peaks: Vec<Vec<(f32, f32, f32)>> = (0..count)
-        .map(|i| color::hue_peaks(ctx.picture(i).poster(), 3))
-        .collect();
-    let vivids = peaks
-        .iter()
-        .map(|p| {
-            p.first()
-                .map_or(0.8, |top| ((top.1 - 0.12) / 0.5).clamp(0.72, 1.0))
-        })
-        .collect();
-    let mut hues: Vec<f32> = Vec::new();
-    for (i, options) in peaks.iter().enumerate() {
-        let mut avoid: Vec<f32> = hues.last().copied().into_iter().collect();
-        if i == count - 1 && count >= 3 {
-            avoid.push(hues[0]);
-        }
-        if let Some(fit) = options
-            .iter()
-            .map(|o| o.0)
-            .find(|&h| avoid.iter().all(|&a| hue_distance(h, a) >= GAP))
-        {
-            hues.push(fit);
-            continue;
-        }
-        let want = options.first().map_or_else(
-            || hues.last().map_or(250.0, |h| (h + 150.0) % 360.0),
-            |o| o.0,
-        );
-        let light_before = hues.last().is_some_and(|&h| is_light(h));
-        let pick = (0..72)
-            .map(|k| (want + k as f32 * 5.0) % 360.0)
-            .filter(|&h| avoid.iter().all(|&a| hue_distance(h, a) >= GAP))
-            .min_by(|&a, &b| {
-                let cost = |h: f32| {
-                    hue_distance(h, want)
-                        + if light_before && is_light(h) {
-                            30.0
-                        } else {
-                            0.0
-                        }
-                };
-                cost(a).total_cmp(&cost(b))
-            })
-            .unwrap_or(want);
-        hues.push(pick);
-    }
-    (hues, vivids)
-}
-
 impl Style for Diptych {
     fn frame(&self, phase: f32) -> RgbImage {
         let hold = (1.0 - 1.45 * self.count as f32 / 12.0).clamp(0.1, 0.9);

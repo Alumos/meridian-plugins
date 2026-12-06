@@ -337,3 +337,33 @@ world library-plugin {
     export task;
     export ui-actions;
 }
+
+world event-hook-plugin {
+    include imports;
+    export event-hook;
+}
+
+world metadata-plugin {
+    include imports;
+    export metadata;
+}
+
+world naming-plugin {
+    include imports;
+    export naming;
+}
+
+world storage-driver-plugin {
+    include imports;
+    export storage-driver;
+    export ui-actions;
+}
+
+world library-event-plugin {
+    include imports;
+    import host-library;
+    import host-assets;
+    export task;
+    export event-hook;
+    export ui-actions;
+}
