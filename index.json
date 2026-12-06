@@ -13,7 +13,7 @@
       "license": "MIT",
       "min_meridian_version": "0.1.9",
       "name": "二次元全局主题",
-      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.anime-theme-0.1.0.tar.gz",
+      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.anime-theme-0.1.1.tar.gz",
       "permissions": {
         "config_domains": [
           "wallpaper_url"
@@ -31,9 +31,9 @@
         "library": [],
         "secrets": []
       },
-      "sha256": "b6387e8fc4e81b0f3f448947cd72ef06c78e2e9a43e7f211de92f5459039e709",
-      "size": 67454,
-      "version": "0.1.0"
+      "sha256": "b45baf1827018df72a453f119368432539c6300c4f51a3707cf3dff3d967e54b",
+      "size": 67450,
+      "version": "0.1.1"
     },
     {
       "api_version": "1.0",
