@@ -13,10 +13,11 @@
       "license": "MIT",
       "min_meridian_version": "0.1.9",
       "name": "二次元全局主题",
-      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.anime-theme-0.1.1.tar.gz",
+      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.anime-theme-0.1.2.tar.gz",
       "permissions": {
         "config_domains": [
-          "wallpaper_url"
+          "wallpaper_url",
+          "wallpaper_cdn_url"
         ],
         "http_domains": [
           "www.loliapi.com",
@@ -26,14 +27,15 @@
           "eo-img.mint.ac.cn",
           "eo-img.20240828.xyz",
           "eo-img.544521.xyz",
-          "eo-img.521799.xyz"
+          "eo-img.521799.xyz",
+          "i.loli.net"
         ],
         "library": [],
         "secrets": []
       },
-      "sha256": "b45baf1827018df72a453f119368432539c6300c4f51a3707cf3dff3d967e54b",
-      "size": 67450,
-      "version": "0.1.1"
+      "sha256": "2abb04bd4813551b7adcd5c8b6224fb4f17e8fc5ccf1240bf0f5c7a516fad245",
+      "size": 67555,
+      "version": "0.1.2"
     },
     {
       "api_version": "1.0",
