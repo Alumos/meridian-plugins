@@ -1,0 +1,23 @@
+[plugin]
+id = "org.meridian.transmission"
+name = "Transmission 下载"
+version = "0.1.0"
+api_version = "1.0"
+runtime = "wasm"
+entry = "plugin.wasm"
+capabilities = ["downloader"]
+allow_clone = true
+min_meridian_version = "0.1.0"
+description = "将资源交给自建 Transmission 下载，并向 Meridian 回报进度。"
+author = "Alumos"
+license = "MIT OR Apache-2.0"
+homepage = "https://github.com/Alumos/meridian-plugins/tree/main/plugins/transmission"
+
+[permissions]
+http_domains = []
+config_domains = ["base_url"]
+events = []
+secrets = ["password"]
+
+[ui]
+schema = "ui/schema.json"

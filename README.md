@@ -11,6 +11,10 @@ Meridian 的官方插件仓库。这个仓库同时承担三件事：
 | 插件 | 说明 | 授权 |
 | --- | --- | --- |
 | [动态封面](plugins/media-cover) | 用片库里的海报和剧照，为每个媒体库生成静态或 GIF 动态封面，可同步到 Emby / Jellyfin | GPL-3.0-only |
+| [蜜柑计划搜索](plugins/mikan-search) | 通过蜜柑计划 RSS 查找动画资源，可按字幕组筛选。 | MIT OR Apache-2.0 |
+| [Transmission 下载](plugins/transmission) | 将资源交给自建 Transmission 下载，并向 Meridian 回报进度。 | MIT OR Apache-2.0 |
+| [Bangumi 新番日历](plugins/bangumi-calendar) | 在发现页按星期看正在播出的动画，不需要账号。 | MIT OR Apache-2.0 |
+
 
 ## 在 Meridian 里使用
 

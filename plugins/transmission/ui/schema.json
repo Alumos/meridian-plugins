@@ -1,0 +1,52 @@
+{
+  "schema_version": "1.0",
+  "sections": [
+    {
+      "title": "设置",
+      "fields": [
+        {
+          "type": "text_input",
+          "key": "base_url",
+          "label": "Transmission 地址",
+          "placeholder": "http://transmission:9091"
+        },
+        {
+          "type": "text_input",
+          "key": "username",
+          "label": "用户名"
+        },
+        {
+          "type": "secret_input",
+          "key": "password",
+          "label": "密码",
+          "vault_secret": "password"
+        },
+        {
+          "type": "text_input",
+          "key": "save_dir",
+          "label": "下载器里的保存目录",
+          "placeholder": "/downloads"
+        },
+        {
+          "type": "text_input",
+          "key": "local_dir",
+          "label": "Meridian 里的同一下载目录",
+          "placeholder": "/media/downloads"
+        },
+        {
+          "type": "toggle",
+          "key": "paused",
+          "label": "添加后先暂停",
+          "default": false
+        }
+      ],
+      "actions": [
+        {
+          "id": "test",
+          "label": "测试连接",
+          "style": "primary"
+        }
+      ]
+    }
+  ]
+}

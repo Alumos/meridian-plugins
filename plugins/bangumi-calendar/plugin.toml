@@ -1,0 +1,23 @@
+[plugin]
+id = "org.meridian.bangumi-calendar"
+name = "Bangumi 新番日历"
+version = "0.1.0"
+api_version = "1.0"
+runtime = "wasm"
+entry = "plugin.wasm"
+capabilities = ["browse"]
+allow_clone = false
+min_meridian_version = "0.1.7"
+description = "在发现页按星期看正在播出的动画，不需要账号。"
+author = "Alumos"
+license = "MIT OR Apache-2.0"
+homepage = "https://github.com/Alumos/meridian-plugins/tree/main/plugins/bangumi-calendar"
+
+[permissions]
+http_domains = ["api.bgm.tv"]
+config_domains = []
+events = []
+secrets = []
+
+[ui]
+schema = "ui/schema.json"

@@ -1,0 +1,23 @@
+[plugin]
+id = "org.meridian.mikan"
+name = "蜜柑计划搜索"
+version = "0.1.0"
+api_version = "1.0"
+runtime = "wasm"
+entry = "plugin.wasm"
+capabilities = ["search"]
+allow_clone = true
+min_meridian_version = "0.1.0"
+description = "通过蜜柑计划 RSS 查找动画资源，可按字幕组筛选。"
+author = "Alumos"
+license = "MIT OR Apache-2.0"
+homepage = "https://github.com/Alumos/meridian-plugins/tree/main/plugins/mikan-search"
+
+[permissions]
+http_domains = ["mikanani.me", "mikanime.tv"]
+config_domains = []
+events = []
+secrets = []
+
+[ui]
+schema = "ui/schema.json"

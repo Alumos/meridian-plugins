@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0",
+  "sections": [
+    {
+      "title": "设置",
+      "fields": [
+        {
+          "type": "toggle",
+          "key": "include_unrated",
+          "label": "显示尚未评分的动画",
+          "default": true
+        },
+        {
+          "type": "number_input",
+          "key": "max_items",
+          "label": "每个榜单最多显示",
+          "default": 40,
+          "min": 1,
+          "max": 100
+        }
+      ]
+    }
+  ]
+}

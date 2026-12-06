@@ -1,0 +1,18 @@
+[package]
+name = "meridian-plugin-mikan"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "MIT OR Apache-2.0"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+quick-xml = "0.42"
+sha1 = "0.10"
+hex = "0.4"
+url = "2.5"
