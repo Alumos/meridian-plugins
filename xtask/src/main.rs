@@ -117,6 +117,15 @@ fn load_plugins(root: &Path) -> Result<Vec<Plugin>> {
 
 fn validate(p: &Plugin) -> Result<()> {
     let where_ = p.dir.display();
+    // Meridian 0.1.9 and earlier read manifest assignments one line at a time.
+    let path = p.dir.join("plugin.toml");
+    let raw =
+        fs::read_to_string(&path).map_err(|err| format!("读取 {} 失败：{err}", path.display()))?;
+    if let Some(key) = multiline_array_key(&raw) {
+        return Err(format!(
+            "{where_}/plugin.toml 的 {key} 数组必须写在一行，以兼容旧版 Meridian"
+        ));
+    }
     if p.manifest
         .get("plugin")
         .and_then(toml::Value::as_table)
@@ -144,6 +153,23 @@ fn validate(p: &Plugin) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+fn multiline_array_key(raw: &str) -> Option<&str> {
+    raw.lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#'))
+        .find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            let value = value.trim_start();
+            (value.starts_with('[')
+                && !value.trim_end().ends_with(']')
+                && value
+                    .split('#')
+                    .next()
+                    .is_some_and(|head| !head.trim_end().ends_with(']')))
+            .then(|| key.trim())
+        })
 }
 
 fn build(root: &Path) -> Result<Vec<Plugin>> {
@@ -327,6 +353,22 @@ fn index_entry(p: &Plugin, base_url: &str, file_name: &str, sha: &str, size: usi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_arrays_old_hosts_cannot_read() {
+        assert_eq!(
+            multiline_array_key("# comment = [\nhttp_domains = [ # comment\n\"a.test\"\n]"),
+            Some("http_domains")
+        );
+        assert_eq!(
+            multiline_array_key("http_domains = [\"a.test\"] # comment"),
+            None
+        );
+        assert_eq!(
+            multiline_array_key("description = \"[Example]\"\nsecrets = []"),
+            None
+        );
+    }
 
     #[test]
     fn archives_are_reproducible() {
