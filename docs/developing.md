@@ -65,6 +65,7 @@ schema = "ui/schema.json"
 | `browse-plugin` | `browse` | 浏览远程目录 |
 | `theme-plugin` | `theme` | 全局声明式外观主题（色板、毛玻璃与代理壁纸） |
 | `media-badges-plugin` | `media-badges` | 媒体规格徽章（如 Nuvio 徽章包） |
+| `subtitle-translate-plugin` | `subtitle-translate` | 把字幕台词翻译成简体中文 |
 
 带 `-ui` 或导出 `ui-actions` 的 world，可以响应设置页上的按钮。
 
@@ -183,6 +184,14 @@ LICENSE* / NOTICE* / README.md
 [二次元全局主题](../plugins/anime-theme/README.md) 是一个最小的 Rust/WASM 参考。清单声明 `capabilities = ["theme"]`，并使用 `theme-plugin` world 实现 `resolve-theme`。输出声明式 JSON：全局及明暗色板、宿主内置按钮风格、玻璃参数、可选 HTTPS 壁纸。宿主只接受已知外观变量和受限值，不执行插件提供的 CSS 或脚本。
 
 壁纸由宿主经同源接口代理，初始 URL 和重定向目标必须在批准域名内；失败时不影响基础主题。启用时生效，关闭时宿主移除所有插件外观参数。最低宿主版本为 `0.1.9`。
+
+## 字幕翻译（`subtitle-translate`）
+
+[AI 字幕翻译](../plugins/subtitle-translate/README.md) 是官方参考实现。清单声明 `capabilities = ["subtitle-translate"]`，并使用 `subtitle-translate-plugin` world 实现 `translate-lines`。
+
+宿主负责读取字幕文件、判断哪些视频缺少简体中文、拆分批次、保留时间轴和 ASS 样式、保存结果；插件只把一批台词变成简体中文。每次调用收到 `subtitle-lines`：`source-language`（`zh-Hant`、`en`、`ja`、`ko`，未知时为 `und`）、`context-json`（片名、年份、季集等）、`preceding`（上文，仅供参考）和 `lines`。必须按原顺序返回同样条数的译文，条数不对时宿主会重试。
+
+这类调用的时限是 2 分钟，单次 HTTP 请求最长 90 秒，最多 4 次请求。错误里 `retryable` 为真时（例如限流、服务端错误），宿主会退避后重试。最低宿主版本为 `0.1.22`。
 
 ## 媒体规格徽章（`media-badges`）
 

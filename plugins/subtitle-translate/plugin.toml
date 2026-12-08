@@ -1,0 +1,23 @@
+[plugin]
+id = "org.meridian.subtitle-translate"
+name = "AI 字幕翻译"
+version = "0.1.0"
+api_version = "1.0"
+runtime = "wasm"
+entry = "plugin.wasm"
+capabilities = ["subtitle-translate"]
+allow_clone = false
+min_meridian_version = "0.1.22"
+license = "MIT"
+author = "Alumos"
+homepage = "https://github.com/Alumos/meridian-plugins/tree/main/plugins/subtitle-translate"
+description = "为缺少简体中文的片源补齐字幕：繁体字幕本地转换为简体，外文字幕交给兼容 OpenAI 协议的大模型翻译。在媒体库预览的作品菜单里按需执行。"
+
+[permissions]
+http_domains = []
+config_domains = ["base_url"]
+events = []
+secrets = ["api_key"]
+
+[ui]
+schema = "ui/schema.json"

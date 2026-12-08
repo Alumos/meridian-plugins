@@ -1,0 +1,55 @@
+{
+  "schema_version": "1.0",
+  "sections": [
+    {
+      "title": "翻译模型",
+      "fields": [
+        {
+          "type": "text_input",
+          "key": "base_url",
+          "label": "接口地址",
+          "placeholder": "https://api.openai.com/v1"
+        },
+        {
+          "type": "secret_input",
+          "key": "api_key",
+          "label": "API Key",
+          "vault_secret": "api_key"
+        },
+        {
+          "type": "text_input",
+          "key": "model",
+          "label": "模型",
+          "placeholder": "gpt-4o-mini、deepseek-chat 等"
+        },
+        {
+          "type": "select",
+          "key": "reasoning_effort",
+          "label": "思考强度",
+          "default": "",
+          "options": [
+            { "value": "", "label": "不设置" },
+            { "value": "minimal", "label": "最低" },
+            { "value": "low", "label": "低" },
+            { "value": "medium", "label": "中" }
+          ]
+        }
+      ],
+      "actions": [
+        { "id": "test", "label": "试译一句", "style": "primary" }
+      ]
+    },
+    {
+      "title": "译文",
+      "fields": [
+        { "type": "toggle", "key": "bilingual", "label": "中外双语（译文下保留原文）", "default": false },
+        {
+          "type": "text_input",
+          "key": "extra_prompt",
+          "label": "额外要求",
+          "placeholder": "如：人名保留英文；语气更口语"
+        }
+      ]
+    }
+  ]
+}

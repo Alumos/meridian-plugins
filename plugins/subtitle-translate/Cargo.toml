@@ -1,0 +1,17 @@
+[package]
+name = "meridian-plugin-subtitle-translate"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+ferrous-opencc = { version = "0.4", default-features = false, features = ["t2s-conversion"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wit-bindgen.workspace = true

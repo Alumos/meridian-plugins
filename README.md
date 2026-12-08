@@ -15,6 +15,7 @@ Meridian 的官方插件仓库。这个仓库同时承担三件事：
 | [Transmission 下载](plugins/transmission) | 将资源交给自建 Transmission 下载，并向 Meridian 回报进度。 | MIT OR Apache-2.0 |
 | [Bangumi 新番日历](plugins/bangumi-calendar) | 在发现页按星期看正在播出的动画，不需要账号。 | MIT OR Apache-2.0 |
 | [Nuvio 媒体徽章](plugins/nuvio-badges) | 接入 nuviobadges.com 社区风格包与自定义 JSON，为影院已探测影视与剧集展示规格图标。 | MIT |
+| [AI 字幕翻译](plugins/subtitle-translate) | 为缺少简体中文的片源补齐字幕：繁体本地转简体，外文字幕交给兼容 OpenAI 协议的模型翻译。 | MIT |
 
 
 ## 在 Meridian 里使用
