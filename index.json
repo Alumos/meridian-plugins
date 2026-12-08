@@ -33,8 +33,8 @@
         "library": [],
         "secrets": []
       },
-      "sha256": "2abb04bd4813551b7adcd5c8b6224fb4f17e8fc5ccf1240bf0f5c7a516fad245",
-      "size": 67555,
+      "sha256": "707a91fd0cf4433bbdba6f11e5a1420ef133cac387e2bef3f0a419608436923e",
+      "size": 67554,
       "version": "0.1.2"
     },
     {
@@ -88,8 +88,8 @@
           "server_api_key"
         ]
       },
-      "sha256": "8b5fc8cf0fa7247482ae1ca6dacc21c3e99840d3541829265aa535657abf5874",
-      "size": 16284520,
+      "sha256": "567029b2a3fc3444dcebf91c38f314968fcaf147fa182197b65d4627fd140673",
+      "size": 16284527,
       "version": "0.2.0"
     },
     {
@@ -114,8 +114,8 @@
         "library": [],
         "secrets": []
       },
-      "sha256": "0abb1829a0a2f7d92064d9c0716fb8f9fb4775abff3fa9124e074fbd04cad00c",
-      "size": 138811,
+      "sha256": "2ad45fc35a949f3ac5edb18fac511c27d576f7d055f0655b7c39e0b7b16032a5",
+      "size": 138813,
       "version": "0.1.0"
     },
     {
@@ -152,6 +152,33 @@
       },
       "sha256": "e4d828a3e4ca0fd9594578dea1fbac4cbeae0f24229cdaa31fbe1addfd7906f4",
       "size": 91166,
+      "version": "0.1.0"
+    },
+    {
+      "api_version": "1.0",
+      "author": "Alumos",
+      "capabilities": [
+        "subtitle-translate"
+      ],
+      "description": "为缺少简体中文的片源补齐字幕：繁体字幕本地转换为简体，外文字幕交给兼容 OpenAI 协议的大模型翻译。在媒体库预览的作品菜单里按需执行。",
+      "homepage": "https://github.com/Alumos/meridian-plugins/tree/main/plugins/subtitle-translate",
+      "id": "org.meridian.subtitle-translate",
+      "license": "MIT",
+      "min_meridian_version": "0.1.22",
+      "name": "AI 字幕翻译",
+      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.subtitle-translate-0.1.0.tar.gz",
+      "permissions": {
+        "config_domains": [
+          "base_url"
+        ],
+        "http_domains": [],
+        "library": [],
+        "secrets": [
+          "api_key"
+        ]
+      },
+      "sha256": "9a6e83309d7e81e83066a27eafa5dff408471267911558d7f4912b18deee6412",
+      "size": 173094,
       "version": "0.1.0"
     },
     {
