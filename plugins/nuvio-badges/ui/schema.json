@@ -1,0 +1,73 @@
+{
+  "schema_version": "1.0",
+  "sections": [
+    {
+      "title": "徽章风格包",
+      "fields": [
+        {
+          "type": "select",
+          "key": "pack_preset",
+          "label": "选择社区风格包",
+          "default": "xperience_prism",
+          "options": [
+            { "value": "xperience_prism", "label": "Xperience Prism（渐变炫彩）" },
+            { "value": "xperience_aurora", "label": "Xperience Aurora（磨砂玻璃）" },
+            { "value": "xperience_pulse", "label": "Xperience Pulse（霓虹脉冲）" },
+            { "value": "xperience_onyx", "label": "Xperience Onyx（深邃黑曜）" },
+            { "value": "xperience_ghost", "label": "Xperience Ghost（半透极简）" },
+            { "value": "fr_glass", "label": "FR Glass（液态玻璃）" },
+            { "value": "fr_neon", "label": "FR Neon（霓虹发光）" },
+            { "value": "fr_solid", "label": "FR Solid（经典实色）" },
+            { "value": "fr_light", "label": "FR Light（浅色质感）" },
+            { "value": "fr_icon_dark", "label": "FR Icon Dark（深色图标）" },
+            { "value": "kit_cinema", "label": "Kit Cinema（影院质感）" },
+            { "value": "kit_enamel", "label": "Kit Enamel（珐琅徽章）" },
+            { "value": "badger_colored", "label": "Badger Colored（彩色徽章）" },
+            { "value": "badger_minimalistic", "label": "Badger Minimalistic（极简线条）" },
+            { "value": "custom", "label": "自定义 Nuvio 徽章包链接" }
+          ]
+        },
+        {
+          "type": "text_input",
+          "key": "custom_pack_url",
+          "label": "自定义徽章包 JSON 地址",
+          "default": "",
+          "placeholder": "粘贴从 nuviobadges.com 复制的 HTTPS JSON 链接",
+          "visible_when": { "key": "pack_preset", "in": ["custom"] }
+        },
+        {
+          "type": "text_input",
+          "key": "custom_image_host",
+          "label": "自定义图标图床地址（可选）",
+          "default": "",
+          "placeholder": "若图标托管在独立 CDN 域名，填写如 https://cdn.example.com",
+          "visible_when": { "key": "pack_preset", "in": ["custom"] }
+        }
+      ],
+      "actions": [
+        { "id": "refresh_pack", "label": "刷新徽章包缓存", "style": "primary" }
+      ]
+    },
+    {
+      "title": "影院展示位置",
+      "fields": [
+        { "type": "toggle", "key": "probed_only", "label": "仅对已探测文件显示徽章图标", "default": true },
+        {
+          "type": "select",
+          "key": "badge_size",
+          "label": "图标尺寸",
+          "default": "medium",
+          "options": [
+            { "value": "compact", "label": "紧凑" },
+            { "value": "medium", "label": "标准" },
+            { "value": "large", "label": "清晰" }
+          ]
+        },
+        { "type": "toggle", "key": "show_on_hero", "label": "首页横幅与详情页头部", "default": true },
+        { "type": "toggle", "key": "show_on_episodes", "label": "剧集分集列表", "default": true },
+        { "type": "toggle", "key": "show_on_cards", "label": "海报墙卡片角标", "default": true },
+        { "type": "toggle", "key": "show_on_player", "label": "播放器底部规格栏", "default": true }
+      ]
+    }
+  ]
+}

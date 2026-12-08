@@ -1,0 +1,23 @@
+[plugin]
+id = "org.meridian.nuvio-badges"
+name = "Nuvio 媒体徽章"
+version = "0.1.0"
+api_version = "1.0"
+runtime = "wasm"
+entry = "plugin.wasm"
+capabilities = ["media-badges"]
+allow_clone = false
+min_meridian_version = "0.1.19"
+license = "MIT"
+author = "Alumos"
+homepage = "https://github.com/Alumos/meridian-plugins/tree/main/plugins/nuvio-badges"
+description = "接入 nuviobadges.com 社区风格包与自定义 Nuvio JSON，为影院已探测影片与剧集展示 4K、杜比视界、全景声、DTS 等高清规格图标。"
+
+[permissions]
+http_domains = ["nuviobadges.com", "xperience-app.com", "cdn.xperience-app.com", "raw.githubusercontent.com", "cdn.jsdelivr.net", "fastly.jsdelivr.net", "files.catbox.moe", "i.postimg.cc", "savantguarded-nuvio-badges.vercel.app"]
+config_domains = ["custom_pack_url", "custom_image_host"]
+events = []
+secrets = []
+
+[ui]
+schema = "ui/schema.json"

@@ -262,6 +262,13 @@ interface theme {
     resolve-theme: func(mode: string) -> result<string, plugin-error>;
 }
 
+/// Declarative media-badge pack (e.g. Nuvio badges); the host validates every entry
+/// and proxies approved badge images through a bounded same-origin cache.
+interface media-badges {
+    use types.{plugin-error};
+    resolve-badges: func() -> result<string, plugin-error>;
+}
+
 interface ui-actions {
     use types.{plugin-error};
     handle-action: func(action-id: string, payload-json: string) -> result<string, plugin-error>;
@@ -294,6 +301,7 @@ world meridian-plugin {
     export task;
     export event-hook;
     export theme;
+    export media-badges;
 }
 
 world notifier-plugin {
@@ -378,5 +386,12 @@ world library-event-plugin {
 world theme-plugin {
     include imports;
     export theme;
+    export ui-actions;
+}
+
+world media-badges-plugin {
+    include imports;
+    import host-assets;
+    export media-badges;
     export ui-actions;
 }

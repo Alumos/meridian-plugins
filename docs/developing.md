@@ -63,6 +63,8 @@ schema = "ui/schema.json"
 | `downloader-plugin` | `downloader` | 下载器 |
 | `subtitle-danmaku-plugin` | `subtitle-danmaku` | 字幕与弹幕 |
 | `browse-plugin` | `browse` | 浏览远程目录 |
+| `theme-plugin` | `theme` | 全局声明式外观主题（色板、毛玻璃与代理壁纸） |
+| `media-badges-plugin` | `media-badges` | 媒体规格徽章（如 Nuvio 徽章包） |
 
 带 `-ui` 或导出 `ui-actions` 的 world，可以响应设置页上的按钮。
 
@@ -181,3 +183,7 @@ LICENSE* / NOTICE* / README.md
 [二次元全局主题](../plugins/anime-theme/README.md) 是一个最小的 Rust/WASM 参考。清单声明 `capabilities = ["theme"]`，并使用 `theme-plugin` world 实现 `resolve-theme`。输出声明式 JSON：全局及明暗色板、宿主内置按钮风格、玻璃参数、可选 HTTPS 壁纸。宿主只接受已知外观变量和受限值，不执行插件提供的 CSS 或脚本。
 
 壁纸由宿主经同源接口代理，初始 URL 和重定向目标必须在批准域名内；失败时不影响基础主题。启用时生效，关闭时宿主移除所有插件外观参数。最低宿主版本为 `0.1.9`。
+
+## 媒体规格徽章（`media-badges`）
+
+[Nuvio 媒体徽章](../plugins/nuvio-badges/README.md) 是官方参考实现。清单声明 `capabilities = ["media-badges"]`，并使用 `media-badges-plugin` world 实现 `resolve-badges`。输出声明式 JSON（包含尺寸、是否仅显示已探测文件、各展示位开关以及规范键映射的图标 URL / 降级配色），宿主完成同源图片代理与磁盘缓存，与全局外观主题互补共存。最低宿主版本为 `0.1.19`。
