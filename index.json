@@ -166,7 +166,7 @@
       "license": "MIT",
       "min_meridian_version": "0.1.22",
       "name": "AI 字幕翻译",
-      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.subtitle-translate-0.1.0.tar.gz",
+      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.subtitle-translate-0.1.1.tar.gz",
       "permissions": {
         "config_domains": [
           "base_url"
@@ -177,9 +177,9 @@
           "api_key"
         ]
       },
-      "sha256": "9a6e83309d7e81e83066a27eafa5dff408471267911558d7f4912b18deee6412",
-      "size": 173094,
-      "version": "0.1.0"
+      "sha256": "f87d8ec756dcebc20616a317dc73faeb8d44ade272917d03f54fbd50f4ca7b48",
+      "size": 177849,
+      "version": "0.1.1"
     },
     {
       "api_version": "1.0",
