@@ -42,10 +42,10 @@ fn system_prompt(extra: Option<&str>) -> String {
          要求：\n\
          1. 口语自然、简洁，符合中文字幕习惯，不加解释或注释；\n\
          2. 人名、地名用中国大陆通行译名，同一名字前后一致；\n\
-         3. 一条输入对应一条输出，条数和顺序不变；输入里的换行（\\n）在译文中保留为换行；\n\
+         3. lines 是编号到原文的对象，每个编号都要给出译文，编号不变、不合并不拆分；输入里的换行（\\n）在译文中保留为换行；\n\
          4. 拟声词、歌词、专有名词按影视字幕惯例处理，无法翻译的原样保留；\n\
          5. before 只是上文，帮助理解，不要翻译它；\n\
-         6. 只输出 JSON：{\"t\": [\"译文1\", \"译文2\", ...]}。",
+         6. 只输出 JSON：{\"t\": {\"1\": \"译文\", \"2\": \"译文\", ...}}。",
     );
     if let Some(extra) = extra.map(str::trim).filter(|s| !s.is_empty()) {
         prompt.push_str("\n补充要求：");
@@ -64,12 +64,16 @@ pub fn request_body(
     lines: &[String],
 ) -> Value {
     let work: Value = serde_json::from_str(context_json).unwrap_or(Value::Null);
+    let numbered: serde_json::Map<String, Value> = lines
+        .iter()
+        .enumerate()
+        .map(|(i, line)| ((i + 1).to_string(), json!(line)))
+        .collect();
     let user = json!({
         "from": language_name(source_language),
         "work": work,
         "before": preceding,
-        "lines": lines,
-        "count": lines.len(),
+        "lines": numbered,
     });
     let mut body = json!({
         "model": settings.model,
@@ -94,23 +98,13 @@ pub fn request_body(
     body
 }
 
-/// Why a reply could not be used.
+/// A reply that cannot be used; worth asking again.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ReplyError {
-    /// The API answered, but not with the expected JSON; worth asking again.
-    Malformed(String),
-    /// The model returned a different number of lines; worth asking again.
-    Count { got: usize, expected: usize },
-}
+pub struct ReplyError(pub String);
 
 impl std::fmt::Display for ReplyError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Malformed(why) => write!(f, "模型回复无法解析：{why}"),
-            Self::Count { got, expected } => {
-                write!(f, "模型返回了 {got} 条译文，应为 {expected} 条")
-            }
-        }
+        write!(f, "模型回复无法使用：{}", self.0)
     }
 }
 
@@ -124,36 +118,57 @@ fn json_object(content: &str) -> Option<&str> {
     (end > start).then(|| &content[start..=end])
 }
 
-/// Extracts the translated lines from a chat completions response body.
-pub fn parse_reply(body: &[u8], expected: usize) -> Result<Vec<String>, ReplyError> {
-    let reply: Value = serde_json::from_slice(body)
-        .map_err(|_| ReplyError::Malformed("响应不是 JSON".to_owned()))?;
+/// Extracts the translated lines from a chat completions response body, by position:
+/// `None` where the model left a line out or blank. A plain array is accepted only when it
+/// has exactly `expected` lines, since its lines cannot be matched up otherwise.
+pub fn parse_reply(body: &[u8], expected: usize) -> Result<Vec<Option<String>>, ReplyError> {
+    let bad = |why: &str| ReplyError(why.to_owned());
+    let reply: Value = serde_json::from_slice(body).map_err(|_| bad("响应不是 JSON"))?;
     let content = reply
         .pointer("/choices/0/message/content")
         .and_then(Value::as_str)
-        .ok_or_else(|| ReplyError::Malformed("响应里没有译文内容".to_owned()))?;
-    let object = json_object(content)
-        .ok_or_else(|| ReplyError::Malformed("译文不是 JSON 对象".to_owned()))?;
-    let parsed: Value = serde_json::from_str(object)
-        .map_err(|_| ReplyError::Malformed("译文 JSON 格式错误".to_owned()))?;
-    let lines: Vec<String> = parsed
-        .get("t")
-        .and_then(Value::as_array)
-        .ok_or_else(|| ReplyError::Malformed("译文缺少 t 数组".to_owned()))?
-        .iter()
-        .map(|v| match v {
+        .ok_or_else(|| bad("响应里没有译文内容"))?;
+    let object = json_object(content).ok_or_else(|| bad("译文不是 JSON 对象"))?;
+    let parsed: Value = serde_json::from_str(object).map_err(|_| bad("译文 JSON 格式错误"))?;
+    let text = |v: &Value| {
+        let line = match v {
             Value::String(s) => s.trim().to_owned(),
             other => other.to_string(),
-        })
-        .collect();
-    if lines.len() == expected {
-        Ok(lines)
-    } else {
-        Err(ReplyError::Count {
-            got: lines.len(),
-            expected,
-        })
+        };
+        (!line.is_empty()).then_some(line)
+    };
+    match parsed.get("t") {
+        Some(Value::Object(map)) => Ok((1..=expected)
+            .map(|n| map.get(&n.to_string()).and_then(text))
+            .collect()),
+        Some(Value::Array(list)) if list.len() == expected => Ok(list.iter().map(text).collect()),
+        Some(Value::Array(list)) => Err(ReplyError(format!(
+            "返回了 {} 条译文，应为 {expected} 条",
+            list.len()
+        ))),
+        _ => Err(bad("译文缺少 t")),
     }
+}
+
+/// Positions of the lines a reply left out.
+#[must_use]
+pub fn missing(lines: &[Option<String>]) -> Vec<usize> {
+    lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, l)| l.is_none().then_some(i))
+        .collect()
+}
+
+/// The lines to hand back once the left-out ones were asked for again: a line still
+/// missing comes back empty (Meridian keeps the original), unless most of them are, in
+/// which case the whole reply is no good.
+pub fn finish(lines: Vec<Option<String>>) -> Result<Vec<String>, ReplyError> {
+    let gaps = missing(&lines).len();
+    if gaps * 2 > lines.len() {
+        return Err(ReplyError(format!("缺少 {gaps} 条译文")));
+    }
+    Ok(lines.into_iter().map(Option::unwrap_or_default).collect())
 }
 
 /// The API's own error message, if the body carries one.
@@ -171,7 +186,7 @@ pub fn api_error_message(body: &[u8]) -> Option<String> {
 /// The translation with the original kept beneath it.
 #[must_use]
 pub fn bilingual(translated: &str, original: &str) -> String {
-    if translated.trim() == original.trim() {
+    if translated.is_empty() || translated.trim() == original.trim() {
         translated.to_owned()
     } else {
         format!("{translated}\n{original}")
@@ -222,8 +237,7 @@ mod tests {
             serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
         assert_eq!(user["from"], "英语");
         assert_eq!(user["work"]["title"], "绝命毒师");
-        assert_eq!(user["lines"], json!(["Hi.", "Bye."]));
-        assert_eq!(user["count"], 2);
+        assert_eq!(user["lines"], json!({"1": "Hi.", "2": "Bye."}));
     }
 
     #[test]
@@ -238,43 +252,52 @@ mod tests {
         assert!(body.get("temperature").is_none());
     }
 
+    fn some(lines: &[&str]) -> Vec<Option<String>> {
+        lines.iter().map(|l| Some((*l).to_owned())).collect()
+    }
+
     #[test]
-    fn parses_plain_fenced_and_thinking_replies() {
+    fn parses_numbered_fenced_and_thinking_replies() {
         assert_eq!(
-            parse_reply(&reply(r#"{"t":["你好","再见"]}"#), 2).unwrap(),
-            vec!["你好", "再见"]
+            parse_reply(&reply(r#"{"t":{"1":"你好","2":"再见"}}"#), 2).unwrap(),
+            some(&["你好", "再见"])
         );
         assert_eq!(
-            parse_reply(&reply("```json\n{\"t\": [\"一\\n二\"]}\n```"), 1).unwrap(),
-            vec!["一\n二"]
+            parse_reply(&reply("```json\n{\"t\": {\"1\": \"一\\n二\"}}\n```"), 1).unwrap(),
+            some(&["一\n二"])
         );
         assert_eq!(
             parse_reply(
-                &reply("<think>{\"t\":[\"x\"]}</think>\n{\"t\":[\"好\"]}"),
+                &reply("<think>{\"t\":{\"1\":\"x\"}}</think>\n{\"t\":{\"1\":\"好\"}}"),
                 1
             )
             .unwrap(),
-            vec!["好"]
+            some(&["好"])
+        );
+        // An array of the right length still works.
+        assert_eq!(
+            parse_reply(&reply(r#"{"t":["你好","再见"]}"#), 2).unwrap(),
+            some(&["你好", "再见"])
         );
     }
 
     #[test]
-    fn rejects_bad_replies() {
+    fn left_out_lines_are_found_and_finished() {
+        let lines = parse_reply(&reply(r#"{"t":{"1":"一","3":"  ","4":"四"}}"#), 4).unwrap();
         assert_eq!(
-            parse_reply(&reply(r#"{"t":["一"]}"#), 2),
-            Err(ReplyError::Count {
-                got: 1,
-                expected: 2
-            })
+            lines,
+            vec![Some("一".into()), None, None, Some("四".into())]
         );
-        assert!(matches!(
-            parse_reply(&reply("抱歉，我无法完成"), 1),
-            Err(ReplyError::Malformed(_))
-        ));
-        assert!(matches!(
-            parse_reply(b"oops", 1),
-            Err(ReplyError::Malformed(_))
-        ));
+        assert_eq!(missing(&lines), vec![1, 2]);
+        assert_eq!(finish(lines).unwrap(), vec!["一", "", "", "四"]);
+        assert!(finish(vec![Some("一".into()), None, None]).is_err());
+    }
+
+    #[test]
+    fn rejects_bad_replies() {
+        assert!(parse_reply(&reply(r#"{"t":["一"]}"#), 2).is_err());
+        assert!(parse_reply(&reply("抱歉，我无法完成"), 1).is_err());
+        assert!(parse_reply(b"oops", 1).is_err());
     }
 
     #[test]
@@ -285,5 +308,6 @@ mod tests {
         );
         assert_eq!(bilingual("你好", "Hello"), "你好\nHello");
         assert_eq!(bilingual("OK", "OK"), "OK");
+        assert_eq!(bilingual("", "Hello"), "");
     }
 }

@@ -77,7 +77,7 @@ mod component {
         config: &Config,
         body: &Value,
         expected: usize,
-    ) -> Result<Vec<String>, PluginError> {
+    ) -> Result<Vec<Option<String>>, PluginError> {
         let resp = send(&HttpRequest {
             method: "POST".to_owned(),
             url: config.url.clone(),
@@ -111,24 +111,41 @@ mod component {
         chat::parse_reply(&resp.body, expected).map_err(|e| err("BAD_REPLY", e.to_string(), true))
     }
 
-    fn translate(batch: &SubtitleLines) -> Result<Vec<String>, PluginError> {
-        let config = config()?;
-        let body = chat::request_body(
+    fn request(config: &Config, batch: &SubtitleLines, lines: &[String]) -> Value {
+        chat::request_body(
             &config.settings,
             &batch.source_language,
             &batch.context_json,
             &batch.preceding,
-            &batch.lines,
-        );
+            lines,
+        )
+    }
+
+    /// Asks for the whole batch (twice if the reply is unreadable), then once more for only
+    /// the lines the model left out.
+    fn translate(batch: &SubtitleLines) -> Result<Vec<String>, PluginError> {
+        let config = config()?;
         let expected = batch.lines.len();
-        // A model that miscounts once usually gets it right when asked again.
-        let lines = match complete(&config, &body, expected) {
+        let body = request(&config, batch, &batch.lines);
+        let mut lines = match complete(&config, &body, expected) {
             Err(e) if e.code == "BAD_REPLY" => {
                 log("warn", &format!("{}，重新请求一次", e.message));
                 complete(&config, &body, expected)?
             }
             other => other?,
         };
+        let gaps = chat::missing(&lines);
+        if !gaps.is_empty() && gaps.len() < expected {
+            log("warn", &format!("模型漏译 {} 条，只补发这几条", gaps.len()));
+            let again: Vec<String> = gaps.iter().map(|&i| batch.lines[i].clone()).collect();
+            let body = request(&config, batch, &again);
+            if let Ok(filled) = complete(&config, &body, again.len()) {
+                for (&i, line) in gaps.iter().zip(filled) {
+                    lines[i] = line;
+                }
+            }
+        }
+        let lines = chat::finish(lines).map_err(|e| err("BAD_REPLY", e.to_string(), true))?;
         Ok(if config.bilingual {
             lines
                 .iter()
