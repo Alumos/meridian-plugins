@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "sections": [
+    {
+      "title": "RE0 账号",
+      "fields": [
+        {
+          "type": "text_input",
+          "key": "relay_url",
+          "label": "中转地址",
+          "placeholder": "https://hdhive.55565576.xyz"
+        }
+      ],
+      "actions": [
+        {
+          "id": "authorize",
+          "label": "打开授权页",
+          "style": "primary"
+        },
+        {
+          "id": "test",
+          "label": "测试连接"
+        },
+        {
+          "id": "disconnect",
+          "label": "断开"
+        }
+      ]
+    }
+  ]
+}

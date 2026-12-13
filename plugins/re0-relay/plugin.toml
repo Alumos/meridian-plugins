@@ -1,0 +1,23 @@
+[plugin]
+id = "org.meridian.re0-relay"
+name = "RE0 临时通道"
+version = "0.1.0"
+api_version = "1.0"
+runtime = "wasm"
+entry = "plugin.wasm"
+capabilities = ["search"]
+allow_clone = false
+min_meridian_version = "0.1.0"
+license = "MIT"
+author = "Alumos"
+homepage = "https://github.com/Alumos/meridian-plugins/tree/main/plugins/re0-relay"
+description = "经 ETKvNext 的 RE0 中转服务，按 TMDb 查找 115 分享和磁力，用你的 RE0 账号积分解锁后入库。无需自备 RE0 OpenAPI 应用。"
+
+[permissions]
+http_domains = ["hdhive.55565576.xyz"]
+config_domains = ["relay_url"]
+events = []
+secrets = ["instance_id", "instance_secret"]
+
+[ui]
+schema = "ui/schema.json"

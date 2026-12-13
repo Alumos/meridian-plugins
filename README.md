@@ -16,6 +16,7 @@ Meridian 的官方插件仓库。这个仓库同时承担三件事：
 | [Bangumi 新番日历](plugins/bangumi-calendar) | 在发现页按星期看正在播出的动画，不需要账号。 | MIT OR Apache-2.0 |
 | [Nuvio 媒体徽章](plugins/nuvio-badges) | 接入 nuviobadges.com 社区风格包与自定义 JSON，为影院已探测影视与剧集展示规格图标。 | MIT |
 | [AI 字幕翻译](plugins/subtitle-translate) | 为缺少简体中文的片源补齐字幕：繁体本地转简体，外文字幕交给兼容 OpenAI 协议的模型翻译。 | MIT |
+| [RE0 临时通道](plugins/re0-relay) | 经 ETKvNext 的 RE0 中转服务按 TMDb 查找 115 分享和磁力，用 RE0 积分解锁后入库，无需自备 OpenAPI 应用。 | MIT |
 
 
 ## 在 Meridian 里使用

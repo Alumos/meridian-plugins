@@ -599,6 +599,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-plugin-re0-relay"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wit-bindgen",
+]
+
+[[package]]
 name = "meridian-plugin-subtitle-translate"
 version = "0.1.0"
 dependencies = [
