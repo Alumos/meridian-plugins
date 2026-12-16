@@ -250,10 +250,8 @@ pub fn release(item: &Value) -> Option<Release> {
     .flatten()
     .collect::<Vec<_>>()
     .join(" ");
-    let points = item
-        .get("unlock_points")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
+    // `null` when RE0 names no price: Meridian then never unlocks it on its own.
+    let points = item.get("unlock_points").and_then(Value::as_u64);
     let unlocked = item
         .get("is_unlocked")
         .and_then(Value::as_bool)
@@ -369,6 +367,8 @@ mod tests {
         let extra: Value = serde_json::from_str(&found[0].extra_json).unwrap();
         assert_eq!(extra["unlock_points"], 5);
         assert_eq!(found[1].title, "RE0 资源");
+        let extra: Value = serde_json::from_str(&found[1].extra_json).unwrap();
+        assert!(extra["unlock_points"].is_null(), "no price is not free");
     }
 
     #[test]

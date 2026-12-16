@@ -26,6 +26,43 @@
           "label": "断开"
         }
       ]
+    },
+    {
+      "title": "签到",
+      "points_action": "points",
+      "fields": [
+        {
+          "type": "schedule",
+          "key": "checkin_schedule",
+          "label": "定时签到",
+          "default": {
+            "mode": "off"
+          }
+        },
+        {
+          "type": "select",
+          "key": "checkin_mode",
+          "label": "签到方式",
+          "default": "normal",
+          "options": [
+            {
+              "value": "normal",
+              "label": "普通签到（4–10 积分）"
+            },
+            {
+              "value": "lucky",
+              "label": "运气签到（波动大，可能扣分）"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "id": "checkin",
+          "label": "立即签到",
+          "style": "primary"
+        }
+      ]
     }
   ]
 }

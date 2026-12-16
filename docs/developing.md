@@ -60,6 +60,7 @@ schema = "ui/schema.json"
 | `library-plugin` | `task` | 同上，并可读取媒体库、读取插件包内的资源文件 |
 | `notifier-plugin` | `notifier` | 通知渠道 |
 | `search-plugin` | `search` | 资源搜索 |
+| `search-task-plugin` | `search`、`task` | 资源搜索，另有定时任务，例如每日签到 |
 | `downloader-plugin` | `downloader` | 下载器 |
 | `subtitle-danmaku-plugin` | `subtitle-danmaku` | 字幕与弹幕 |
 | `browse-plugin` | `browse` | 浏览远程目录 |
@@ -111,6 +112,7 @@ schema = "ui/schema.json"
 
 - `secret_input` 的值写入加密凭据库，插件通过 `host-secrets` 读取，`vault_secret` 必须出现在 `permissions.secrets` 里；
 - 点击按钮会调用插件的 `handle-action(id, payload)`，返回的字符串直接显示在按钮下方。
+- 分区可以带 `points_action`：插件窗口会多出「积分」标签，打开时调用这个动作。动作返回 JSON 文本 `{"account":"名字","balance":42,"error":null,"history":[{"at":1765843200,"title":"普通签到","points":8,"balance":42}],"url":"https://…"}`，`history` 从新到旧，`at` 是 Unix 秒，读不到余额时把原因放进 `error`。旧版 Meridian 会忽略它；
 - `schedule` 字段让 Meridian 按用户设定的时间调用插件的 `run-scheduled("schedule")`，只对导出了 `task` 的插件有效，每个表单只认第一个。它的值是 `{"mode":"interval","minutes":360}`、`{"mode":"daily","at":"04:00"}`、`{"mode":"weekly","weekday":1,"at":"04:00"}` 或 `{"mode":"off"}`，间隔最短 5 分钟，时间按服务器时区计算。只有插件处于启用状态才会运行；保存设置后，倒计时重新开始。
 
 ## 资源文件

@@ -4,27 +4,38 @@
 //! The relay holds the approved RE0 OpenAPI app and the user's RE0 tokens. The plugin registers
 //! one relay instance (its id and secret stay in the vault), asks the relay for the RE0
 //! authorization page, and from then on calls RE0 through the relay as that instance. Releases
-//! carry no link: `resolve` unlocks them, so only an explicit pick ever spends points.
+//! carry no link: `resolve` unlocks them. The scheduled task is the daily check-in, and a ledger
+//! keeps what check-ins and unlocks did to the balance.
 
+#[cfg(any(test, target_arch = "wasm32"))]
+mod ledger;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod relay;
 
 #[cfg(target_arch = "wasm32")]
 mod guest {
-    wit_bindgen::generate!({ world: "search-plugin", path: "../../wit" });
+    wit_bindgen::generate!({ world: "search-task-plugin", path: "../../wit" });
 
-    use exports::meridian::plugin::{search::Guest as Search, ui_actions::Guest as Actions};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use exports::meridian::plugin::{
+        search::Guest as Search, task::Guest as Task, ui_actions::Guest as Actions,
+    };
     use meridian::plugin::{
-        host_config, host_http, host_secrets,
+        host_config, host_http, host_kv, host_secrets,
         types::{HttpRequest, MediaKind, PluginError, SearchCandidate, SearchQuery},
     };
     use serde_json::{Value, json};
 
+    use super::ledger::{self, Account, Ledger};
     use super::relay::{self, Fail, Reply};
 
     const TIMEOUT_MS: u32 = 15_000;
     const UNLOCK_TIMEOUT_MS: u32 = 60_000;
     const NOT_CONNECTED: &str = "请先点「打开授权页」完成 RE0 授权";
+
+    const LEDGER_KEY: &str = "points";
+    const POINTS_PAGE: &str = "https://re0.me/manager/points-logs";
 
     struct Re0Relay;
 
@@ -42,10 +53,13 @@ mod guest {
         relay::fail(code, message, false).into()
     }
 
+    fn config() -> Value {
+        serde_json::from_str(&host_config::get_config()).unwrap_or_default()
+    }
+
     fn base() -> Result<String, PluginError> {
-        let cfg: Value = serde_json::from_str(&host_config::get_config()).unwrap_or_default();
         Ok(relay::relay_base(
-            cfg.get("relay_url").and_then(Value::as_str),
+            config().get("relay_url").and_then(Value::as_str),
         )?)
     }
 
@@ -258,12 +272,113 @@ mod guest {
             Some(&json!({ "slug": slug })),
             UNLOCK_TIMEOUT_MS,
         )?;
-        Ok(relay::unlocked_link(&data)?)
+        let link = relay::unlocked_link(&data)?;
+        let item = relay::list_of(&data).into_iter().next().unwrap_or(data);
+        let cost = ledger::unlock_cost(&payload, &item);
+        if cost > 0 {
+            let title = payload.get("title").and_then(Value::as_str);
+            with_ledger(|l| l.book(title.unwrap_or("解锁资源"), -cost, now()));
+        }
+        Ok(link)
+    }
+
+    fn now() -> i64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
+    }
+
+    /// Changes the stored points history. A failure must not undo what RE0 already did.
+    fn with_ledger(change: impl FnOnce(&mut Ledger)) -> Ledger {
+        let mut ledger = Ledger::parse(host_kv::get(LEDGER_KEY).ok().flatten().as_deref());
+        change(&mut ledger);
+        let _ = host_kv::set(LEDGER_KEY, &ledger.to_bytes());
+        ledger
+    }
+
+    fn account() -> Result<Account, PluginError> {
+        Ok(Account::of(&call("GET", "/api/re0/me", None, TIMEOUT_MS)?))
+    }
+
+    /// Balance and history for the settings window.
+    fn points() -> String {
+        let me = account();
+        let ledger = with_ledger(|l| {
+            if let Ok(me) = &me {
+                l.settle(me, now());
+            }
+        });
+        ledger
+            .view(
+                me.as_ref().map_err(|e| e.message.clone()),
+                Some(POINTS_PAGE),
+            )
+            .to_string()
+    }
+
+    /// Checks in for today; asking again the same day changes nothing on RE0.
+    fn checkin() -> Result<String, PluginError> {
+        let lucky = config().get("checkin_mode").and_then(Value::as_str) == Some("lucky");
+        let before = account().ok();
+        if let Some(me) = &before {
+            with_ledger(|l| l.settle(me, now()));
+        }
+        let reply = call(
+            "POST",
+            "/api/re0/checkin",
+            Some(&json!({ "is_gambler": lucky })),
+            TIMEOUT_MS,
+        )
+        .map_err(|e| match e.code.as_str() {
+            "SCOPE_NOT_ALLOWED" | "USER_SCOPE_NOT_ALLOWED" => err(
+                &e.code,
+                "RE0 授权里没有签到权限，请重新点「打开授权页」；仍不行说明中转服务没有开放签到",
+            ),
+            _ => e,
+        })?;
+        let after = account().ok();
+        let balance = |a: &Option<Account>| a.as_ref().and_then(|a| a.points);
+        let won = ledger::checkin_points(&reply, balance(&before), balance(&after));
+        with_ledger(|l| {
+            if let Some(points) = won {
+                l.book(
+                    if lucky {
+                        "运气签到"
+                    } else {
+                        "普通签到"
+                    },
+                    points,
+                    now(),
+                );
+            }
+            if let Some(me) = &after {
+                l.settle(me, now());
+            }
+        });
+        let said = reply
+            .get("message")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(if won.is_some() {
+                "签到成功"
+            } else {
+                "今天已经签到过"
+            });
+        Ok(match balance(&after) {
+            Some(p) => format!("{said}，当前 {p} 积分"),
+            None => said.to_owned(),
+        })
     }
 
     impl Search for Re0Relay {
         fn search_resources(q: SearchQuery) -> Result<Vec<SearchCandidate>, PluginError> {
             search(&q)
+        }
+    }
+
+    impl Task for Re0Relay {
+        fn run_scheduled(_trigger_kind: String) -> Result<String, PluginError> {
+            Ok(json!({ "summary": checkin()? }).to_string())
         }
     }
 
@@ -274,6 +389,8 @@ mod guest {
                 "test" => test(),
                 "disconnect" => disconnect(),
                 "resolve" => unlock(&payload_json),
+                "checkin" => checkin(),
+                "points" => Ok(points()),
                 other => Err(err("UNKNOWN_ACTION", &format!("不支持的操作：{other}"))),
             }
         }

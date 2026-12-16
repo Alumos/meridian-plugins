@@ -344,6 +344,14 @@ world search-plugin {
     export ui-actions;
 }
 
+/// A search source that also has something to do on a schedule, such as a daily check-in.
+world search-task-plugin {
+    include imports;
+    export search;
+    export task;
+    export ui-actions;
+}
+
 world downloader-plugin {
     include imports;
     export downloader;
