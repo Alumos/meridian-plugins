@@ -64,6 +64,7 @@ schema = "ui/schema.json"
 | `downloader-plugin` | `downloader` | 下载器 |
 | `subtitle-danmaku-plugin` | `subtitle-danmaku` | 字幕与弹幕 |
 | `browse-plugin` | `browse` | 浏览远程目录 |
+| `cloud-drive-plugin` | `cloud-drive` | 把一个网盘接入 Meridian，复用它的入库、整理和播放流程 |
 | `theme-plugin` | `theme` | 全局声明式外观主题（色板、毛玻璃与代理壁纸） |
 | `media-badges-plugin` | `media-badges` | 媒体规格徽章（如 Nuvio 徽章包） |
 | `subtitle-translate-plugin` | `subtitle-translate` | 把字幕台词翻译成简体中文 |
@@ -82,7 +83,7 @@ schema = "ui/schema.json"
 | `host-library` | 列出媒体库与作品、读取海报剧照、更换媒体库封面 | 需要 `library` 权限；每次最多列 100 部作品；`read-image` 返回 JPEG，宽度 16–1920，每次调用最多读 240 张；封面 ≤24 MiB，只能是 JPEG / PNG / GIF / WebP |
 | `host-assets` | 读取插件包 `assets/` 里的文件 | 单个 ≤32 MiB，每次调用合计 ≤128 MiB |
 
-每次调用都有资源预算。默认预算为 5000 万 fuel、64 MiB 内存、16 个 HTTP 请求和 30 秒。声明了 `library` 权限的插件放宽到 6000 亿 fuel、512 MiB 内存、64 个请求和 10 分钟，足够做图像处理。
+每次调用都有资源预算。默认预算为 5000 万 fuel、64 MiB 内存、16 个 HTTP 请求和 30 秒。声明了 `library` 权限的插件放宽到 6000 亿 fuel、512 MiB 内存、64 个请求和 10 分钟，足够做图像处理。网盘插件为 20 亿 fuel、128 MiB 内存、48 个请求和 1 分钟。
 
 ## 设置页（ui/schema.json）
 
@@ -111,6 +112,7 @@ schema = "ui/schema.json"
 ```
 
 - `secret_input` 的值写入加密凭据库，插件通过 `host-secrets` 读取，`vault_secret` 必须出现在 `permissions.secrets` 里；
+- 分区可以带 `qr_login`：`{"start":"qr_start","poll":"qr_poll","label":"扫码登录"}`，设置页会显示扫码按钮。`start` 动作返回 JSON 文本 `{"qr":"二维码内容","ticket":"…"}`；之后每 2 秒带着 `{"ticket":"…"}` 调用一次 `poll`，它返回 `{"status":"waiting"}`、`{"status":"done","message":"已登录"}` 或 `{"status":"expired"}`，3 分钟内没有完成就算过期。登录得到的凭据由插件用 `host-secrets` 保存，不要放进返回值；
 - 点击按钮会调用插件的 `handle-action(id, payload)`，返回的字符串直接显示在按钮下方。
 - 分区可以带 `points_action`：插件窗口会多出「积分」标签，打开时调用这个动作。动作返回 JSON 文本 `{"account":"名字","balance":42,"error":null,"history":[{"at":1765843200,"title":"普通签到","points":8,"balance":42}],"url":"https://…"}`，`history` 从新到旧，`at` 是 Unix 秒，读不到余额时把原因放进 `error`。旧版 Meridian 会忽略它；
 - `schedule` 字段让 Meridian 按用户设定的时间调用插件的 `run-scheduled("schedule")`，只对导出了 `task` 的插件有效，每个表单只认第一个。它的值是 `{"mode":"interval","minutes":360}`、`{"mode":"daily","at":"04:00"}`、`{"mode":"weekly","weekday":1,"at":"04:00"}` 或 `{"mode":"off"}`，间隔最短 5 分钟，时间按服务器时区计算。只有插件处于启用状态才会运行；保存设置后，倒计时重新开始。
@@ -198,3 +200,16 @@ LICENSE* / NOTICE* / README.md
 ## 媒体规格徽章（`media-badges`）
 
 [Nuvio 媒体徽章](../plugins/nuvio-badges/README.md) 是官方参考实现。清单声明 `capabilities = ["media-badges"]`，并使用 `media-badges-plugin` world 实现 `resolve-badges`。输出声明式 JSON（包含尺寸、是否仅显示已探测文件、各展示位开关以及规范键映射的图标 URL / 降级配色），宿主完成同源图片代理与磁盘缓存，与全局外观主题互补共存。最低宿主版本为 `0.1.19`。
+
+## 网盘（`cloud-drive`）
+
+[夸克网盘](../plugins/quark-drive/README.md) 是官方参考实现。清单声明 `capabilities = ["cloud-drive"]`，并使用 `cloud-drive-plugin` world 实现 `cloud-drive` 接口：账号信息、列目录、新建、移动、重命名、删除、取下载地址、查看分享和转存分享。识别、命名、STRM、字幕和播放都由宿主负责，插件只和网盘打交道。
+
+- 每个启用的实例在 Meridian 里是一个存储账号。ID 是任意字符串，根目录固定为 `"0"`；同一个文件在移动、改名后 ID 应保持不变；
+- `create-folder` 遇到同名目录时返回已有目录的 ID；`move-entries` 和 `save-share` 要等网盘真正完成后再返回；`delete-entries` 应把文件放进回收站；
+- `resolve-link` 返回的 `headers` 不为空时，视频由 Meridian 带着这些请求头转发，地址的域名必须在 `http_domains` 内；为空时播放器直接跳转到该地址；
+- `playback-link` 可以另给一个播放器能直接打开的地址（不能带请求头，可以是网盘转码过的版本），播放时优先使用；没有就返回 `none`，出错时宿主也会改用 `resolve-link`。读取媒体信息、字幕和服务端转码始终用 `resolve-link` 的原文件；
+- 错误码 `AUTH_EXPIRED` 表示需要重新登录，`RATE_LIMITED` 表示暂停请求，`NOT_FOUND` 表示文件不存在。`message` 会原样显示给管理员，请写成看得懂的话，不要带上 Cookie 等凭据；
+- 卸载时宿主会清掉这个账号的全部记录和生成的文件，不会调用插件去删除网盘里的内容。
+
+最低宿主版本为 `0.7.0`。

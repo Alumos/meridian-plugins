@@ -214,6 +214,85 @@ interface storage-driver {
     resolve-direct-url: func(remote-id: string, user-agent: string) -> result<string, plugin-error>;
 }
 
+/// A cloud drive that takes part in everything 115 does: browsing, ingest (recognize, rename,
+/// move, clean up, `.strm`), saving shares and playback. Meridian creates one storage account per
+/// enabled instance. Ids are opaque strings; `"0"` is the root folder.
+///
+/// Error codes with a meaning: `AUTH_EXPIRED` (sign in again), `RATE_LIMITED` (stop for now),
+/// `NOT_FOUND`. Messages are shown to the admin as they are.
+interface cloud-drive {
+    use types.{plugin-error};
+
+    record drive-account {
+        name: string,
+        is-vip: bool,
+        total-bytes: option<u64>,
+        used-bytes: option<u64>,
+    }
+
+    record drive-entry {
+        id: string,
+        /// Folder it is in, when the drive says so; `"0"` for the root.
+        parent-id: option<string>,
+        name: string,
+        is-dir: bool,
+        size-bytes: u64,
+        /// Last change, in Unix seconds.
+        modified-at: option<s64>,
+    }
+
+    record drive-folder {
+        id: string,
+        name: string,
+    }
+
+    record drive-page {
+        entries: list<drive-entry>,
+        total: u64,
+        /// Folders from below the root down to the listed one, itself included; empty when the
+        /// drive does not say, and Meridian then works it out with `stat-entry`.
+        path: list<drive-folder>,
+    }
+
+    record drive-link {
+        /// Its host must be one of the plugin's approved domains when `headers` is not empty.
+        url: string,
+        /// Request headers the link needs. With any, Meridian relays the stream itself;
+        /// without, players are redirected to `url`.
+        headers: list<tuple<string, string>>,
+        expires-in-secs: u32,
+    }
+
+    record share-page {
+        title: option<string>,
+        /// `id` is whatever `save-share` needs to save the entry.
+        entries: list<drive-entry>,
+        total: u64,
+    }
+
+    /// Who is signed in, and the space used; also serves as the connection test.
+    account: func() -> result<drive-account, plugin-error>;
+    /// Direct children of a folder, folders first. `offset` is a multiple of `limit`.
+    list-folder: func(folder-id: string, offset: u64, limit: u32) -> result<drive-page, plugin-error>;
+    stat-entry: func(id: string) -> result<drive-entry, plugin-error>;
+    /// Returns the id of the new folder, or of the one that already has this name.
+    create-folder: func(parent-id: string, name: string) -> result<string, plugin-error>;
+    /// Returns once the entries are in place.
+    move-entries: func(ids: list<string>, target-id: string) -> result<_, plugin-error>;
+    rename-entry: func(id: string, name: string) -> result<_, plugin-error>;
+    /// Moves the entries to the drive's recycle bin.
+    delete-entries: func(ids: list<string>) -> result<_, plugin-error>;
+    /// A link to the original file.
+    resolve-link: func(id: string, user-agent: string) -> result<drive-link, plugin-error>;
+    /// A link players open on their own, without `headers`; it may lead to a version the drive
+    /// converted. `none` plays the original through `resolve-link`.
+    playback-link: func(id: string, user-agent: string) -> result<option<drive-link>, plugin-error>;
+    /// One folder of a share; `share` is a link or the text it was pasted in.
+    list-share: func(share: string, passcode: option<string>, folder-id: string, offset: u64, limit: u32) -> result<share-page, plugin-error>;
+    /// Saves entries of a share into a folder; returns once they are there.
+    save-share: func(share: string, passcode: option<string>, ids: list<string>, target-id: string) -> result<_, plugin-error>;
+}
+
 interface metadata {
     use types.{media-identity, media-kind, plugin-error};
     search-media: func(keyword: string, kind: option<media-kind>, year: option<u16>) -> result<list<media-identity>, plugin-error>;
@@ -314,6 +393,7 @@ world meridian-plugin {
     export search;
     export browse;
     export storage-driver;
+    export cloud-drive;
     export metadata;
     export naming;
     export subtitle-danmaku;
@@ -407,6 +487,12 @@ world naming-plugin {
 world storage-driver-plugin {
     include imports;
     export storage-driver;
+    export ui-actions;
+}
+
+world cloud-drive-plugin {
+    include imports;
+    export cloud-drive;
     export ui-actions;
 }
 

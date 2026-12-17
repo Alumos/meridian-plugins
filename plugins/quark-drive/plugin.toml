@@ -1,0 +1,23 @@
+[plugin]
+id = "org.meridian.quark-drive"
+name = "夸克网盘"
+version = "0.1.0"
+api_version = "1.0"
+runtime = "wasm"
+entry = "plugin.wasm"
+capabilities = ["cloud-drive"]
+allow_clone = true
+min_meridian_version = "0.7.0"
+license = "MIT"
+author = "Alumos"
+homepage = "https://github.com/Alumos/meridian-plugins/tree/main/plugins/quark-drive"
+description = "把夸克网盘接入 Meridian：浏览、分享转存、识别整理、生成 STRM 和播放，用法与 115 一致。"
+
+[permissions]
+http_domains = ["quark.cn", "extscreen.com"]
+config_domains = []
+events = []
+secrets = ["cookie", "tv"]
+
+[ui]
+schema = "ui/schema.json"

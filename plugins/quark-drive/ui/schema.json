@@ -1,0 +1,27 @@
+{
+  "schema_version": "1.0",
+  "sections": [
+    {
+      "title": "夸克账号",
+      "qr_login": { "start": "qr_start", "poll": "qr_poll", "label": "扫码登录" },
+      "fields": [
+        {
+          "type": "secret_input",
+          "key": "cookie",
+          "label": "Cookie",
+          "placeholder": "扫码登录后自动填入",
+          "vault_secret": "cookie"
+        }
+      ],
+      "actions": [
+        { "id": "test", "label": "测试连接" },
+        { "id": "logout", "label": "退出登录" }
+      ]
+    },
+    {
+      "title": "直链播放（夸克 TV）",
+      "qr_login": { "start": "tv_start", "poll": "tv_poll", "label": "扫码启用" },
+      "actions": [{ "id": "tv_off", "label": "停用" }]
+    }
+  ]
+}
