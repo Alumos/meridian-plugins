@@ -36,6 +36,7 @@ description = "一句话说明"
 author = "Your Name"
 license = "MIT OR Apache-2.0"   # SPDX 表达式
 homepage = "https://github.com/you/your-plugins"
+icon = "assets/icon.png"        # 可选，assets/ 里不超过 32 KB 的 svg、png 或 webp；网盘插件会用它标明资源在哪个网盘
 
 [permissions]
 http_domains = ["api.example.com"]  # 允许访问的固定域名
@@ -46,6 +47,12 @@ library = []                        # "read"：读取媒体库与图片；"cover
 
 [ui]
 schema = "ui/schema.json"
+
+[drive]                              # 只用于 cloud-drive 插件
+share_hosts = ["pan.example.com"]    # 分享链接的域名，助手和 Telegram 机器人据此认出链接
+
+[secret_labels]                      # 可选，插件自己存入的密钥在凭据库里显示的名称
+access_token = "访问令牌"
 ```
 
 插件不能访问没有声明的域名、密钥和媒体库，宿主会直接拒绝调用。权限会在安装确认框里逐条展示给用户，所以只申请真正需要的。

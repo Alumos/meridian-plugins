@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 
 const TARGET: &str = "wasm32-wasip2";
 /// Meridian refuses larger packages.
+const MAX_ICON_BYTES: u64 = 32 * 1024;
 const MAX_PACKAGE_BYTES: u64 = 64 * 1024 * 1024;
 
 type Result<T> = std::result::Result<T, String>;
@@ -140,6 +141,18 @@ fn validate(p: &Plugin) -> Result<()> {
     }
     if p.str("entry") != Some("plugin.wasm") {
         return Err(format!("{where_}/plugin.toml 的 entry 必须是 plugin.wasm"));
+    }
+    if let Some(icon) = p.str("icon") {
+        let kind = Path::new(icon).extension().and_then(|e| e.to_str());
+        let size = fs::metadata(p.dir.join(icon)).map_or(0, |m| m.len());
+        if !icon.starts_with("assets/")
+            || !matches!(kind, Some("svg" | "png" | "webp"))
+            || !(1..=MAX_ICON_BYTES).contains(&size)
+        {
+            return Err(format!(
+                "{where_} 的图标 {icon} 必须是 assets/ 里不超过 32 KB 的 svg、png 或 webp"
+            ));
+        }
     }
     let id = p.id();
     let ok = |s: &str| {

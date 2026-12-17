@@ -1,7 +1,7 @@
 [plugin]
 id = "org.meridian.re0-relay"
 name = "RE0 临时通道"
-version = "0.2.0"
+version = "0.2.1"
 api_version = "1.0"
 runtime = "wasm"
 entry = "plugin.wasm"
@@ -18,6 +18,10 @@ http_domains = ["hdhive.55565576.xyz"]
 config_domains = ["relay_url"]
 events = []
 secrets = ["instance_id", "instance_secret"]
+
+[secret_labels]
+instance_id = "实例编号"
+instance_secret = "实例密钥"
 
 [ui]
 schema = "ui/schema.json"
