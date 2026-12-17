@@ -114,8 +114,8 @@
         "library": [],
         "secrets": []
       },
-      "sha256": "2ad45fc35a949f3ac5edb18fac511c27d576f7d055f0655b7c39e0b7b16032a5",
-      "size": 138813,
+      "sha256": "0abb1829a0a2f7d92064d9c0716fb8f9fb4775abff3fa9124e074fbd04cad00c",
+      "size": 138811,
       "version": "0.1.0"
     },
     {
@@ -158,6 +158,35 @@
       "api_version": "1.0",
       "author": "Alumos",
       "capabilities": [
+        "cloud-drive"
+      ],
+      "description": "把夸克网盘接入 Meridian：浏览、分享转存、识别整理、生成 STRM 和播放，用法与 115 一致。",
+      "homepage": "https://github.com/Alumos/meridian-plugins/tree/main/plugins/quark-drive",
+      "id": "org.meridian.quark-drive",
+      "license": "MIT",
+      "min_meridian_version": "0.7.0",
+      "name": "夸克网盘",
+      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.quark-drive-0.1.0.tar.gz",
+      "permissions": {
+        "config_domains": [],
+        "http_domains": [
+          "quark.cn",
+          "extscreen.com"
+        ],
+        "library": [],
+        "secrets": [
+          "cookie",
+          "tv"
+        ]
+      },
+      "sha256": "0978fd479177010c33be7803fd5e731595ecdd87e6cfab857af7ea5797073eda",
+      "size": 113636,
+      "version": "0.1.0"
+    },
+    {
+      "api_version": "1.0",
+      "author": "Alumos",
+      "capabilities": [
         "search",
         "task"
       ],
@@ -167,7 +196,7 @@
       "license": "MIT",
       "min_meridian_version": "0.1.0",
       "name": "RE0 临时通道",
-      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.re0-relay-0.2.0.tar.gz",
+      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.re0-relay-0.2.1.tar.gz",
       "permissions": {
         "config_domains": [
           "relay_url"
@@ -181,9 +210,9 @@
           "instance_secret"
         ]
       },
-      "sha256": "25f5e19a7cb6ecc30bbf2a6e8501bbd05842679c09ba87990c12f56556cb945f",
-      "size": 106558,
-      "version": "0.2.0"
+      "sha256": "a31287c34e5ca29506f994d7acb9b7bc1f84a0ff658c2e0c560f13b563b967fe",
+      "size": 106595,
+      "version": "0.2.1"
     },
     {
       "api_version": "1.0",
