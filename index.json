@@ -114,8 +114,8 @@
         "library": [],
         "secrets": []
       },
-      "sha256": "0abb1829a0a2f7d92064d9c0716fb8f9fb4775abff3fa9124e074fbd04cad00c",
-      "size": 138811,
+      "sha256": "d17de2a3a74280a51f27823339f2ecab768553fcbf926db8d9b87523bd8dadbc",
+      "size": 138912,
       "version": "0.1.0"
     },
     {
@@ -152,6 +152,40 @@
       },
       "sha256": "e4d828a3e4ca0fd9594578dea1fbac4cbeae0f24229cdaa31fbe1addfd7906f4",
       "size": 91166,
+      "version": "0.1.0"
+    },
+    {
+      "api_version": "1.0",
+      "author": "Alumos",
+      "capabilities": [
+        "search",
+        "task"
+      ],
+      "description": "连接 OSM / ETKvNext 共享池，按 TMDb 查找资源并支持 115 分享转存与 115 远端签名秒传双通道入库，可每日自动同步 Plus / Pro 额度。",
+      "homepage": "https://github.com/Alumos/meridian-plugins/tree/main/plugins/osm-shared-pool",
+      "id": "org.meridian.osm-shared-pool",
+      "license": "MIT",
+      "min_meridian_version": "0.7.8",
+      "name": "OSM 共享池",
+      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.osm-shared-pool-0.1.0.tar.gz",
+      "permissions": {
+        "config_domains": [
+          "center_url",
+          "auth_url"
+        ],
+        "http_domains": [
+          "shared.55565576.xyz",
+          "auth.55565576.xyz"
+        ],
+        "library": [],
+        "secrets": [
+          "license_key",
+          "server_id",
+          "sign_secret"
+        ]
+      },
+      "sha256": "8e8948dcbe4ca8ca5823a23202f4fdd197e2301de74b7d63934d42ab531aab3c",
+      "size": 148717,
       "version": "0.1.0"
     },
     {
@@ -264,8 +298,8 @@
           "password"
         ]
       },
-      "sha256": "c7a5a21e70508e98a95588d2b95cfa909fa7edac1cf4bbaef8beb2d8fe33b9b4",
-      "size": 132394,
+      "sha256": "78fb47d4e035a86ea9f0f6bdac1978663a9c6653e512db9b90d6f327091b96ac",
+      "size": 132575,
       "version": "0.1.0"
     }
   ],
