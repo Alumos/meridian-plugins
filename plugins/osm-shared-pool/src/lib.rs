@@ -15,7 +15,7 @@ mod guest {
         search::Guest as Search, task::Guest as Task, ui_actions::Guest as Actions,
     };
     use meridian::plugin::{
-        host_config, host_http, host_kv, host_secrets,
+        host_config, host_http, host_kv, host_log, host_secrets,
         types::{HttpRequest, MediaKind, PluginError, SearchCandidate, SearchQuery},
     };
     use serde_json::{Value, json};
@@ -43,6 +43,14 @@ mod guest {
 
     fn err(code: &str, message: &str) -> PluginError {
         protocol::fail(code, message, false).into()
+    }
+
+    fn log_info(msg: &str) {
+        host_log::log("info", msg);
+    }
+
+    fn log_warn(msg: &str) {
+        host_log::log("warn", msg);
     }
 
     fn config() -> Value {
@@ -421,12 +429,14 @@ mod guest {
             .cloned()
             .ok_or_else(|| err("BAD_REQUEST", "缺少共享池资源标识"))?;
         let source_kind = protocol::normalize_source_kind(&source);
-        let source_id = protocol::source_id_of(&source);
+        let source_id = protocol::source_id_of_kind(&source, &source_kind);
         if source_kind.is_empty() || source_id.is_empty() {
             return Err(err("BAD_REQUEST", "共享池资源缺少 source_kind/source_id"));
         }
 
-        if prefer_share && matches!(source_kind.as_str(), "movie" | "logical_season") {
+        let share_valid = source.get("share_valid").and_then(Value::as_bool) == Some(true);
+        if prefer_share && share_valid && matches!(source_kind.as_str(), "movie" | "logical_season")
+        {
             let path = if source_id.starts_with("mov_") {
                 Some(format!("/api/v1/movies/{source_id}/share-channel"))
             } else if source_id.starts_with("svg_") {
@@ -438,6 +448,13 @@ mod guest {
                 && let Ok(ch) = center_call(&cfg, "GET", &p, None, true, TIMEOUT_MS)
                 && let Some(link) = protocol::share_url_from_channel(&ch)
             {
+                return Ok(link);
+            }
+            if let Some(code) = cfg_str(&source, "share_code") {
+                let link = match cfg_str(&source, "receive_code") {
+                    Some(pass) => format!("https://115.com/s/{code}?password={pass}"),
+                    None => format!("https://115.com/s/{code}"),
+                };
                 return Ok(link);
             }
         }
@@ -457,59 +474,64 @@ mod guest {
                 true,
                 TIMEOUT_MS,
             )?;
-            files = protocol::extract_rapid_files(&manifest, "logical_episode");
-        }
-        if files.is_empty()
-            && matches!(
+            files = protocol::extract_manifest_files(&manifest);
+            if files.is_empty() {
+                log_warn(&format!(
+                    "manifest returned no usable episodes for logical_season {source_id}"
+                ));
+                return Err(err("NOT_FOUND", "共享中心整季分集清单缺失或不完整"));
+            }
+        } else {
+            if matches!(
                 source_kind.as_str(),
                 "movie" | "episode" | "logical_episode"
-            )
-        {
-            files = protocol::extract_rapid_files(&source, default_kind);
-        }
-        if files.is_empty() {
-            let hub_id = cfg_str(&source, "hub_id").unwrap_or_default();
-            let tmdb_id = cfg_str(&source, "tmdb_id").unwrap_or_default();
-            let item_type = cfg_str(&source, "item_type").unwrap_or_default();
-            let mut qs = form_urlencoded::Serializer::new(String::new());
-            qs.append_pair("source_kind", &source_kind)
-                .append_pair("source_id", &source_id)
-                .append_pair("hub_id", &hub_id)
-                .append_pair("tmdb_id", &tmdb_id)
-                .append_pair("item_type", &item_type)
-                .append_pair("limit", "500")
-                .append_pair("include_people", "0");
-            if let Some(s) = source.get("season_number").and_then(Value::as_u64) {
-                qs.append_pair("season_number", &s.to_string());
-            }
-            if let Ok(detail) = center_call(
-                &cfg,
-                "GET",
-                &format!("/api/v1/sources/display-detail?{}", qs.finish()),
-                None,
-                true,
-                TIMEOUT_MS,
             ) {
-                files = protocol::extract_rapid_files(&detail, default_kind);
+                files = protocol::extract_rapid_files(&source, default_kind);
             }
             if files.is_empty() {
-                let cqs = form_urlencoded::Serializer::new(String::new())
-                    .append_pair("source_kind", &source_kind)
+                let hub_id = cfg_str(&source, "hub_id").unwrap_or_default();
+                let tmdb_id = cfg_str(&source, "tmdb_id").unwrap_or_default();
+                let item_type = cfg_str(&source, "item_type").unwrap_or_default();
+                let mut qs = form_urlencoded::Serializer::new(String::new());
+                qs.append_pair("source_kind", &source_kind)
                     .append_pair("source_id", &source_id)
-                    .append_pair("source_ids", &source_id)
                     .append_pair("hub_id", &hub_id)
+                    .append_pair("tmdb_id", &tmdb_id)
+                    .append_pair("item_type", &item_type)
                     .append_pair("limit", "500")
-                    .append_pair("offset", "0")
-                    .finish();
-                let children = center_call(
+                    .append_pair("include_people", "0");
+                if let Some(s) = source.get("season_number").and_then(Value::as_u64) {
+                    qs.append_pair("season_number", &s.to_string());
+                }
+                if let Ok(detail) = center_call(
                     &cfg,
                     "GET",
-                    &format!("/api/v1/sources/display-children?{cqs}"),
+                    &format!("/api/v1/sources/display-detail?{}", qs.finish()),
                     None,
                     true,
                     TIMEOUT_MS,
-                )?;
-                files = protocol::extract_rapid_files(&children, default_kind);
+                ) {
+                    files = protocol::extract_rapid_files(&detail, default_kind);
+                }
+                if files.is_empty() {
+                    let cqs = form_urlencoded::Serializer::new(String::new())
+                        .append_pair("source_kind", &source_kind)
+                        .append_pair("source_id", &source_id)
+                        .append_pair("source_ids", &source_id)
+                        .append_pair("hub_id", &hub_id)
+                        .append_pair("limit", "500")
+                        .append_pair("offset", "0")
+                        .finish();
+                    let children = center_call(
+                        &cfg,
+                        "GET",
+                        &format!("/api/v1/sources/display-children?{cqs}"),
+                        None,
+                        true,
+                        TIMEOUT_MS,
+                    )?;
+                    files = protocol::extract_rapid_files(&children, default_kind);
+                }
             }
         }
         let selected = protocol::select_files_for_source(&source, files);
@@ -521,6 +543,8 @@ mod guest {
         let cfg = config();
         let payload: Value = serde_json::from_str(payload_json).unwrap_or_default();
         let token = payload.get("token").cloned().unwrap_or(Value::Null);
+        let s_kind = cfg_str(&token, "source_kind").unwrap_or_default();
+        let s_id = cfg_str(&token, "source_id").unwrap_or_default();
         let lease_req = json!({
             "source_kind": token.get("source_kind"),
             "source_id": token.get("source_id"),
@@ -528,21 +552,54 @@ mod guest {
             "transfer_mode": "rapid",
             "request_meta_json": { "client_gate": "etkn_manual_resource_acquisition_v1" },
         });
-        let reply = center_call(
+        let reply = match center_call(
             &cfg,
             "POST",
             "/api/v1/transfers/lease",
             Some(&lease_req),
             true,
             TIMEOUT_MS,
-        )?;
-        Ok(protocol::parse_lease_reply(&reply).to_string())
+        ) {
+            Ok(v) => v,
+            Err(e) => {
+                log_warn(&format!(
+                    "[租约] source={s_kind}:{s_id} code={} retryable={} err={}",
+                    e.code, e.retryable, e.message
+                ));
+                return Err(PluginError {
+                    code: e.code,
+                    message: format!("[租约] {}", e.message),
+                    retryable: e.retryable,
+                });
+            }
+        };
+        let mut parsed = protocol::parse_lease_reply(&reply);
+        if parsed.get("allow").and_then(Value::as_bool) == Some(false)
+            && let Some(obj) = parsed.as_object_mut()
+        {
+            let raw_msg = obj
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("秒传许可被拒绝")
+                .to_owned();
+            let code = obj
+                .get("code")
+                .and_then(Value::as_str)
+                .unwrap_or("LEASE_DENIED");
+            log_warn(&format!(
+                "[租约] denied source={s_kind}:{s_id} code={code} msg={raw_msg}"
+            ));
+            obj.insert("message".to_owned(), json!(format!("[租约] {raw_msg}")));
+        }
+        Ok(parsed.to_string())
     }
 
     fn rapid_sign(payload_json: &str) -> Result<String, PluginError> {
         let cfg = config();
         let payload: Value = serde_json::from_str(payload_json).unwrap_or_default();
         let token = payload.get("token").cloned().unwrap_or(Value::Null);
+        let s_kind = cfg_str(&token, "source_kind").unwrap_or_default();
+        let s_id = cfg_str(&token, "source_id").unwrap_or_default();
         let size_bytes = payload
             .get("size_bytes")
             .and_then(Value::as_u64)
@@ -553,6 +610,7 @@ mod guest {
         let (family, _) = identity(&cfg);
 
         let mut excluded: Vec<String> = Vec::new();
+        let mut last_holder_err: Option<String> = None;
         for _ in 0..3 {
             let create_req = json!({
                 "source_kind": token.get("source_kind"),
@@ -567,14 +625,42 @@ mod guest {
                 "exclude_holder_ids": excluded,
                 "request_meta_json": { "client": if family == "etkn" { "ETKvNext" } else { "OSM" } },
             });
-            let created = center_call(
+            let created = match center_call(
                 &cfg,
                 "POST",
                 "/api/v1/rapid-sign/jobs",
                 Some(&create_req),
                 true,
                 TIMEOUT_MS,
-            )?;
+            ) {
+                Ok(v) => v,
+                Err(e) => {
+                    log_warn(&format!(
+                        "[创建签名任务] source={s_kind}:{s_id} excluded={} code={} err={}",
+                        excluded.len(),
+                        e.code,
+                        e.message
+                    ));
+                    if !excluded.is_empty()
+                        && let Some(prev) = last_holder_err
+                    {
+                        return Err(PluginError {
+                            code: e.code,
+                            message: format!(
+                                "[中转签名] 已尝试 {} 个在线签名端均失败（{prev}）；后续分配签名端失败：{}",
+                                excluded.len(),
+                                e.message
+                            ),
+                            retryable: e.retryable,
+                        });
+                    }
+                    return Err(PluginError {
+                        code: e.code,
+                        message: format!("[创建签名任务] {}", e.message),
+                        retryable: e.retryable,
+                    });
+                }
+            };
             let job = created.get("job").unwrap_or(&Value::Null);
             let job_id = cfg_str(job, "job_id").unwrap_or_default();
             let holder_id = job
@@ -583,21 +669,51 @@ mod guest {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_owned();
+            let signing_mode = cfg_str(job, "signing_mode").unwrap_or_else(|| "relay".to_owned());
             if job_id.is_empty() || holder_id.is_empty() {
-                return Err(err("BAD_RESPONSE", "共享中心未返回完整的签名任务"));
+                return Err(err(
+                    "BAD_RESPONSE",
+                    "[创建签名任务] 共享中心未返回完整的签名任务",
+                ));
             }
+            log_info(&format!(
+                "[创建签名任务] source={s_kind}:{s_id} job={job_id} holder={holder_id} mode={signing_mode}"
+            ));
 
-            let relay_res = center_call(
-                &cfg,
-                "POST",
-                &format!("/api/v1/rapid-sign/jobs/{job_id}/relay"),
-                Some(&json!({})),
-                true,
-                RELAY_TIMEOUT_MS,
-            );
+            let relay_started = now();
+            let mut relay_res = Err(err("HTTP_FAILED", "未发起中转签名请求"));
+            for attempt in 0..2 {
+                let res = center_call(
+                    &cfg,
+                    "POST",
+                    &format!("/api/v1/rapid-sign/jobs/{job_id}/relay"),
+                    Some(&json!({})),
+                    true,
+                    RELAY_TIMEOUT_MS,
+                );
+                let retry = match &res {
+                    Err(e) => {
+                        attempt == 0
+                            && now().saturating_sub(relay_started) < 25
+                            && (e.retryable
+                                || matches!(
+                                    e.code.as_str(),
+                                    "RATE_LIMITED" | "UPSTREAM" | "HTTP_FAILED"
+                                ))
+                    }
+                    Ok(_) => false,
+                };
+                relay_res = res;
+                if !retry {
+                    break;
+                }
+            }
             let result = match relay_res {
                 Ok(v) => v,
                 Err(e) => {
+                    let msg = format!("[中转签名 job={job_id}] {}", e.message);
+                    log_warn(&format!("{msg} holder={holder_id} code={}", e.code));
+                    last_holder_err = Some(msg);
                     let _ = center_call(
                         &cfg,
                         "POST",
@@ -618,6 +734,10 @@ mod guest {
             let sign_val = match protocol::validate_sign_result(&result, &job_id, start, end) {
                 Ok(sv) => sv,
                 Err(e) => {
+                    log_warn(&format!(
+                        "[中转签名结果] job={job_id} holder={holder_id} err={}",
+                        e.message
+                    ));
                     let _ = center_call(
                         &cfg,
                         "POST",
@@ -631,7 +751,11 @@ mod guest {
                         true,
                         TIMEOUT_MS,
                     );
-                    return Err(e.into());
+                    return Err(PluginError {
+                        code: e.code,
+                        message: format!("[中转签名结果] {}", e.message),
+                        retryable: e.retryable,
+                    });
                 }
             };
             let status = result
@@ -655,16 +779,24 @@ mod guest {
                     .get("message")
                     .and_then(Value::as_str)
                     .unwrap_or("签名端无法完成该文件校验，资源不可用");
-                return Err(err("CONFLICT", msg));
+                return Err(err("CONFLICT", &format!("[签名确认] {msg}")));
             }
             if complete.get("status").and_then(Value::as_str) == Some("done")
                 && !sign_val.is_empty()
             {
                 return Ok(json!({ "sign_val": sign_val, "job_id": job_id }).to_string());
             }
+            let detail = cfg_str(&complete, "message")
+                .or_else(|| cfg_str(&complete, "reason"))
+                .or_else(|| cfg_str(&result, "message"))
+                .unwrap_or_else(|| "签名任务未完成".to_owned());
+            let msg = format!("[签名确认 job={job_id}] {detail}");
+            log_warn(&format!("{msg} holder={holder_id}"));
+            last_holder_err = Some(msg);
             excluded.push(holder_id);
         }
-        Err(protocol::fail("SIGNER_UNAVAILABLE", "签名端暂不可达，请稍后重试", true).into())
+        let message = last_holder_err.unwrap_or_else(|| "签名端暂不可达，请稍后重试".to_owned());
+        Err(protocol::fail("SIGNER_UNAVAILABLE", message, true).into())
     }
 
     fn rapid_report(payload_json: &str) -> Result<String, PluginError> {

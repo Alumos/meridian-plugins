@@ -203,15 +203,21 @@ pub fn center_failure(r: &Reply, current_version: &str) -> Fail {
             };
             fail("RATE_LIMITED", msg, true)
         }
-        409 => fail(
-            "CONFLICT",
-            if detail.is_empty() {
-                "共享中心返回冲突（409）".to_owned()
-            } else {
-                detail
-            },
-            false,
-        ),
+        409 => {
+            let retryable = detail.contains("no_available_holder")
+                || detail.contains("没有在线签名端")
+                || detail.contains("正在处理其他任务")
+                || detail.contains("冷却");
+            fail(
+                "CONFLICT",
+                if detail.is_empty() {
+                    "共享中心返回冲突（409）".to_owned()
+                } else {
+                    detail
+                },
+                retryable,
+            )
+        }
         s if s >= 500 => fail(
             "UPSTREAM",
             if detail.is_empty() {
@@ -434,19 +440,55 @@ pub fn normalize_source_kind(item: &Value) -> String {
     }
 }
 
+pub fn source_id_of_kind(item: &Value, kind: &str) -> String {
+    match kind {
+        "logical_season" => {
+            if let Some(svg) = text_field(item, &["logical_group_id", "group_id"])
+                .filter(|id| id.to_ascii_lowercase().starts_with("svg_"))
+            {
+                return svg;
+            }
+            text_field(
+                item,
+                &[
+                    "source_id",
+                    "source_ref_id",
+                    "logical_group_id",
+                    "group_id",
+                    "id",
+                    "hub_id",
+                ],
+            )
+            .unwrap_or_default()
+        }
+        "logical_episode" => text_field(
+            item,
+            &[
+                "asset_id",
+                "source_id",
+                "source_ref_id",
+                "episode_source_id",
+                "id",
+            ],
+        )
+        .unwrap_or_default(),
+        _ => text_field(
+            item,
+            &[
+                "source_id",
+                "source_ref_id",
+                "episode_source_id",
+                "asset_id",
+                "id",
+                "hub_id",
+            ],
+        )
+        .unwrap_or_default(),
+    }
+}
+
 pub fn source_id_of(item: &Value) -> String {
-    text_field(
-        item,
-        &[
-            "source_id",
-            "source_ref_id",
-            "episode_source_id",
-            "asset_id",
-            "id",
-            "hub_id",
-        ],
-    )
-    .unwrap_or_default()
+    source_id_of_kind(item, &normalize_source_kind(item))
 }
 
 pub fn has_valid_share_channel(row: &Value) -> bool {
@@ -691,7 +733,7 @@ pub fn parse_cloud_search(
             continue;
         }
         let source_kind = normalize_source_kind(&item);
-        let source_id = source_id_of(&item);
+        let source_id = source_id_of_kind(&item, &source_kind);
         if source_id.is_empty() {
             continue;
         }
@@ -940,8 +982,12 @@ fn extract_best_asset_map_files(container: &Value, default_kind: &str) -> Vec<Va
             m.insert("sha1".to_owned(), json!(sha1));
             m.insert("size".to_owned(), json!(size));
             m.insert("file_name".to_owned(), json!(file_name));
-            m.entry("source_kind".to_owned())
-                .or_insert_with(|| json!(default_kind));
+            if default_kind == "logical_episode" {
+                m.insert("source_kind".to_owned(), json!("logical_episode"));
+            } else {
+                m.entry("source_kind".to_owned())
+                    .or_insert_with(|| json!(default_kind));
+            }
             if let Some(aid) = text_field(entry, &["asset_id", "source_id", "source_ref_id"]) {
                 m.insert("source_id".to_owned(), json!(aid));
             }
@@ -949,6 +995,57 @@ fn extract_best_asset_map_files(container: &Value, default_kind: &str) -> Vec<Va
         out.push(obj);
     }
     out
+}
+
+pub fn extract_manifest_files(manifest: &Value) -> Vec<Value> {
+    let Some(rows) = manifest
+        .get("files")
+        .or_else(|| manifest.get("items"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    for raw in rows {
+        if !raw.is_object() {
+            continue;
+        }
+        let Some(sha1) = text_field(raw, &["sha1", "file_sha1"])
+            .map(|s| s.to_ascii_uppercase())
+            .filter(|s| is_hex_40(s))
+        else {
+            continue;
+        };
+        let size = file_size_from_value(raw);
+        let Some(file_name) = text_field(raw, &["file_name", "name"]) else {
+            continue;
+        };
+        let Some(id) = text_field(
+            raw,
+            &[
+                "asset_id",
+                "source_id",
+                "source_ref_id",
+                "episode_source_id",
+            ],
+        ) else {
+            continue;
+        };
+        if size == 0 || !seen.insert((sha1.clone(), file_name.clone())) {
+            continue;
+        }
+        let mut entry = raw.clone();
+        if let Some(m) = entry.as_object_mut() {
+            m.insert("sha1".to_owned(), json!(sha1));
+            m.insert("size".to_owned(), json!(size));
+            m.insert("file_name".to_owned(), json!(file_name));
+            m.insert("source_kind".to_owned(), json!("logical_episode"));
+            m.insert("source_id".to_owned(), json!(id));
+        }
+        found.push(entry);
+    }
+    found
 }
 
 pub fn extract_rapid_files(payload: &Value, default_kind: &str) -> Vec<Value> {
@@ -1036,7 +1133,7 @@ pub fn extract_rapid_files(payload: &Value, default_kind: &str) -> Vec<Value> {
 pub fn select_files_for_source(source: &Value, mut files: Vec<Value>) -> Vec<Value> {
     let kind = normalize_source_kind(source);
     let wanted_sha1 = text_field(source, &["sha1", "file_sha1"]).map(|s| s.to_ascii_uppercase());
-    let wanted_id = source_id_of(source);
+    let wanted_id = source_id_of_kind(source, &kind);
     if matches!(kind.as_str(), "movie" | "episode" | "logical_episode")
         && let Some(sha1) = wanted_sha1.as_deref()
         && is_hex_40(sha1)
@@ -1049,7 +1146,7 @@ pub fn select_files_for_source(source: &Value, mut files: Vec<Value>) -> Vec<Val
             if fs != sha1 {
                 continue;
             }
-            if !wanted_id.is_empty() && source_id_of(&f) == wanted_id {
+            if !wanted_id.is_empty() && source_id_of_kind(&f, &kind) == wanted_id {
                 return vec![f];
             }
             if fallback.is_none() {
@@ -1070,7 +1167,7 @@ pub fn select_files_for_source(source: &Value, mut files: Vec<Value>) -> Vec<Val
 
 pub fn build_rapid_plan(source: &Value, files: &[Value]) -> Result<Value, Fail> {
     let source_kind = normalize_source_kind(source);
-    let source_id = source_id_of(source);
+    let source_id = source_id_of_kind(source, &source_kind);
     let mut plan_files = Vec::new();
     for f in files {
         let sha1 = text_field(f, &["sha1", "file_sha1"])
@@ -1091,7 +1188,7 @@ pub fn build_rapid_plan(source: &Value, files: &[Value]) -> Result<Value, Fail> 
             if k.is_empty() { source_kind.clone() } else { k }
         };
         let f_id = {
-            let id = source_id_of(f);
+            let id = source_id_of_kind(f, &f_kind);
             if id.is_empty() { source_id.clone() } else { id }
         };
         plan_files.push(json!({
@@ -1205,7 +1302,14 @@ pub fn validate_sign_result(
     if result.get("job_id").and_then(Value::as_str) != Some(job_id) {
         return Err(fail("BAD_RESPONSE", "签名端返回的任务编号不匹配", false));
     }
-    if text_field(result, &["receipt"]).is_none() {
+    let has_receipt = match result.get("receipt") {
+        None | Some(Value::Null | Value::Bool(false)) => false,
+        Some(Value::String(s)) => !s.trim().is_empty(),
+        Some(Value::Object(m)) => !m.is_empty(),
+        Some(Value::Array(a)) => !a.is_empty(),
+        Some(_) => true,
+    };
+    if !has_receipt {
         return Err(fail("BAD_RESPONSE", "签名端未返回回执", false));
     }
     let status = result
@@ -1382,5 +1486,77 @@ mod tests {
             "range_end": 3
         });
         assert!(validate_sign_result(&bad_len, "j1", 0, 3).is_err());
+    }
+
+    #[test]
+    fn manifest_legacy_episode_uses_asset_id_and_ignores_summary_item() {
+        let source = json!({
+            "source_kind": "logical_season",
+            "source_id": "svg_42",
+            "title": "TestShow",
+            "season_number": 1
+        });
+        let manifest = json!({
+            "item": {
+                "sha1": "F".repeat(40),
+                "size": 999,
+                "file_name": "Summary.mkv",
+                "source_id": "svg_42"
+            },
+            "files": [
+                {
+                    "source_kind": "episode",
+                    "source_id": "legacy-1",
+                    "asset_id": "lea_1",
+                    "file_name": "Show.S01E01.mkv",
+                    "sha1": "a".repeat(40),
+                    "size": 100
+                }
+            ]
+        });
+        let files = extract_manifest_files(&manifest);
+        assert_eq!(files.len(), 1);
+        let plan = build_rapid_plan(&source, &files).unwrap();
+        assert_eq!(plan["files"].as_array().unwrap().len(), 1);
+        assert_eq!(plan["files"][0]["token"]["source_kind"], "logical_episode");
+        assert_eq!(plan["files"][0]["token"]["source_id"], "lea_1");
+    }
+
+    #[test]
+    fn logical_season_prefers_svg_logical_group_id_over_hub_id() {
+        let row = json!({
+            "source_kind": "season_hub",
+            "source_id": "hub_1",
+            "logical_group_id": "svg_99"
+        });
+        let kind = normalize_source_kind(&row);
+        assert_eq!(kind, "logical_season");
+        assert_eq!(source_id_of_kind(&row, &kind), "svg_99");
+    }
+
+    #[test]
+    fn validate_sign_result_accepts_object_receipt() {
+        let base = |receipt: Value| {
+            json!({
+                "job_id": "j1",
+                "status": "done",
+                "receipt": receipt,
+                "sign_val": "d".repeat(40),
+                "byte_len": 4,
+                "range_start": 0,
+                "range_end": 3
+            })
+        };
+        assert_eq!(
+            validate_sign_result(&base(json!({ "sig": "ok" })), "j1", 0, 3).unwrap(),
+            "D".repeat(40)
+        );
+        assert_eq!(
+            validate_sign_result(&base(json!("r1")), "j1", 0, 3).unwrap(),
+            "D".repeat(40)
+        );
+        assert!(validate_sign_result(&base(Value::Null), "j1", 0, 3).is_err());
+        assert!(validate_sign_result(&base(json!("")), "j1", 0, 3).is_err());
+        assert!(validate_sign_result(&base(json!({})), "j1", 0, 3).is_err());
     }
 }
