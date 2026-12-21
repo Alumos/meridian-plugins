@@ -1,0 +1,97 @@
+{
+  "schema_version": "1.0",
+  "sections": [
+    {
+      "title": "授权与连接",
+      "fields": [
+        {
+          "type": "secret_input",
+          "key": "license_key",
+          "vault_secret": "license_key",
+          "label": "Plus / Pro 授权码",
+          "placeholder": "ETK-L-..."
+        },
+        {
+          "type": "text_input",
+          "key": "center_url",
+          "label": "共享中心地址",
+          "placeholder": "https://shared.55565576.xyz"
+        },
+        {
+          "type": "text_input",
+          "key": "auth_url",
+          "label": "授权服务地址",
+          "placeholder": "https://auth.55565576.xyz"
+        },
+        {
+          "type": "select",
+          "key": "client_family",
+          "label": "客户端标识",
+          "default": "osm",
+          "options": [
+            {
+              "value": "osm",
+              "label": "OSM（默认）"
+            },
+            {
+              "value": "etkn",
+              "label": "ETKvNext"
+            }
+          ]
+        },
+        {
+          "type": "text_input",
+          "key": "client_version",
+          "label": "客户端版本号",
+          "default": "1.0.49",
+          "placeholder": "1.0.49"
+        },
+        {
+          "type": "toggle",
+          "key": "prefer_share_channel",
+          "label": "优先使用 115 分享通道",
+          "default": true
+        },
+        {
+          "type": "toggle",
+          "key": "include_episodes",
+          "label": "搜索包含单集资源",
+          "default": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "activate",
+          "label": "激活 / 换绑并连接",
+          "style": "primary"
+        },
+        {
+          "id": "test",
+          "label": "测试连接"
+        }
+      ]
+    },
+    {
+      "title": "每日额度与积分",
+      "points_action": "points",
+      "fields": [
+        {
+          "type": "schedule",
+          "key": "checkin_schedule",
+          "label": "每日自动同步 Pro 额度",
+          "default": {
+            "mode": "daily",
+            "at": "08:30"
+          }
+        }
+      ],
+      "actions": [
+        {
+          "id": "checkin",
+          "label": "立即同步额度",
+          "style": "primary"
+        }
+      ]
+    }
+  ]
+}

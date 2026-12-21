@@ -609,6 +609,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-plugin-osm-shared-pool"
+version = "0.1.0"
+dependencies = [
+ "getrandom",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "url",
+ "wit-bindgen",
+]
+
+[[package]]
 name = "meridian-plugin-quark-drive"
 version = "0.1.0"
 dependencies = [

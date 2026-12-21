@@ -18,6 +18,7 @@ Meridian 的官方插件仓库。这个仓库同时承担三件事：
 | [AI 字幕翻译](plugins/subtitle-translate) | 为缺少简体中文的片源补齐字幕：繁体本地转简体，外文字幕交给兼容 OpenAI 协议的模型翻译。 | MIT |
 | [RE0 临时通道](plugins/re0-relay) | 经 ETKvNext 的 RE0 中转服务按 TMDb 查找 115 分享和磁力，用 RE0 积分解锁后入库，无需自备 OpenAPI 应用。 | MIT |
 | [夸克网盘](plugins/quark-drive) | 把夸克网盘接入 Meridian：浏览、分享转存、识别整理、生成 STRM 和播放，用法与 115 一致。 | MIT |
+| [OSM 共享池](plugins/osm-shared-pool) | 连接 OSM / ETKvNext 共享池按 TMDb 查找资源，支持 115 分享转存与 115 秒传双通道入库，可每日自动同步额度。 | MIT |
 
 
 ## 在 Meridian 里使用
