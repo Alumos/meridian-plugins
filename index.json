@@ -161,13 +161,13 @@
         "search",
         "task"
       ],
-      "description": "连接 OSM / ETKvNext 共享池，按 TMDb 查找资源并支持 115 分享转存与 115 远端签名秒传双通道入库，可每日自动同步 Plus / Pro 额度。",
+      "description": "连接 OSM 共享池，按 TMDb 查找资源并支持 115 分享转存与单集/批量选集秒传双通道，可每日自动同步 Plus / Pro 额度，并内置原作者官方授权与文档入口。",
       "homepage": "https://github.com/Alumos/meridian-plugins/tree/main/plugins/osm-shared-pool",
       "id": "org.meridian.osm-shared-pool",
       "license": "MIT",
-      "min_meridian_version": "0.7.8",
+      "min_meridian_version": "0.7.11",
       "name": "OSM 共享池",
-      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.osm-shared-pool-0.1.1.tar.gz",
+      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.osm-shared-pool-0.2.0.tar.gz",
       "permissions": {
         "config_domains": [
           "center_url",
@@ -184,9 +184,9 @@
           "sign_secret"
         ]
       },
-      "sha256": "c440c8e69a0e4e4790c9652a9d9baada3ab0506da14f6d3cf0aef61533878c0a",
-      "size": 151834,
-      "version": "0.1.1"
+      "sha256": "e39f9ab9d0099e36aabe47b06e33e02a4920d01d87201e1d7858fc56b58353a5",
+      "size": 363966,
+      "version": "0.2.0"
     },
     {
       "api_version": "1.0",
