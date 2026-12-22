@@ -177,6 +177,28 @@ fn format_cny(val: Option<&Value>) -> Option<String> {
     }
 }
 
+fn format_cny_cents(cents: u64) -> Option<String> {
+    if cents == 0 {
+        return None;
+    }
+    if cents.is_multiple_of(100) {
+        Some(format!("￥{}", cents / 100))
+    } else {
+        Some(format!("￥{}.{:02}", cents / 100, cents % 100))
+    }
+}
+
+fn find_pricing_tier<'a>(tiers: &'a Value, id: &str) -> Option<&'a Value> {
+    if let Some(obj) = tiers.as_object() {
+        return obj.get(id);
+    }
+    tiers.as_array()?.iter().find(|item| {
+        text_field(item, &["key", "id"]).is_some_and(|k| k.eq_ignore_ascii_case(id))
+            || text_field(item, &["plan"]).is_some_and(|p| normalize_plan(&p) == id)
+            || text_field(item, &["tier"]).is_some_and(|t| plan_from_tier(normalize_tier(&t)) == id)
+    })
+}
+
 fn parse_pricing_tier(
     raw: Option<&Value>,
     id: &str,
@@ -185,31 +207,39 @@ fn parse_pricing_tier(
     default_summary: &str,
     default_features: &[&str],
     badge: Option<&str>,
-) -> Value {
+) -> (Value, bool) {
     let mut name = default_name.to_owned();
     let mut price = default_price.to_owned();
     let mut original_price: Option<String> = None;
     let mut summary = default_summary.to_owned();
-    if let Some(obj) = raw.and_then(Value::as_object) {
-        if let Some(label) = text_field(raw.unwrap_or(&Value::Null), &["label", "name", "title"]) {
+    let mut live_price = false;
+    if let Some(raw_val) = raw
+        && let Some(obj) = raw_val.as_object()
+    {
+        if let Some(label) = text_field(raw_val, &["label", "name", "title"]) {
             name = label;
         }
-        if let Some(p) = format_cny(
-            obj.get("price")
-                .or_else(|| obj.get("current_price"))
-                .or_else(|| obj.get("amount")),
-        ) {
+        if let Some(p) = opt_u64(obj.get("amount_cents"))
+            .and_then(format_cny_cents)
+            .or_else(|| {
+                format_cny(
+                    obj.get("price")
+                        .or_else(|| obj.get("current_price"))
+                        .or_else(|| obj.get("amount")),
+                )
+            })
+        {
             price = p;
+            live_price = true;
         }
-        if let Some(orig) = format_cny(obj.get("original_price").or_else(|| obj.get("list_price")))
+        if let Some(orig) = opt_u64(obj.get("original_amount_cents"))
+            .and_then(format_cny_cents)
+            .or_else(|| format_cny(obj.get("original_price").or_else(|| obj.get("list_price"))))
             && orig != price
         {
             original_price = Some(orig);
         }
-        if let Some(desc) = text_field(
-            raw.unwrap_or(&Value::Null),
-            &["summary", "description", "subtitle"],
-        ) {
+        if let Some(desc) = text_field(raw_val, &["summary", "note", "description", "subtitle"]) {
             summary = desc;
         } else if let Some(limit) = opt_u64(
             obj.get("library_limit")
@@ -219,25 +249,29 @@ fn parse_pricing_tier(
             summary = format!("最多 {limit} 个媒体库");
         }
     }
-    json!({
-        "id": id,
-        "name": name,
-        "price": price,
-        "original_price": original_price,
-        "badge": badge,
-        "summary": summary,
-        "features": default_features,
-    })
+    (
+        json!({
+            "id": id,
+            "name": name,
+            "price": price,
+            "original_price": original_price,
+            "badge": badge,
+            "summary": summary,
+            "features": default_features,
+        }),
+        live_price,
+    )
 }
 
 /// Builds the generic `PluginInfoTab` payload displaying OSM official authorization channels.
 pub fn build_purchase_info(pricing_body: Option<&Value>, qr_data_url: &str) -> Value {
-    let tiers_obj = pricing_body.and_then(|v| v.get("tiers"));
-    let live_ok = tiers_obj
-        .and_then(Value::as_object)
-        .is_some_and(|m| !m.is_empty());
-    let plus = parse_pricing_tier(
-        tiers_obj.and_then(|t| t.get("plus")),
+    let tiers_val = pricing_body.and_then(|v| v.get("tiers"));
+    let server_fallback = pricing_body
+        .and_then(|v| v.get("fallback"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    let (plus, plus_live) = parse_pricing_tier(
+        tiers_val.and_then(|t| find_pricing_tier(t, "plus")),
         "plus",
         "Plus 终身",
         "￥188",
@@ -249,8 +283,8 @@ pub fn build_purchase_info(pricing_body: Option<&Value>, qr_data_url: &str) -> V
         ],
         Some("轻量之选"),
     );
-    let pro = parse_pricing_tier(
-        tiers_obj.and_then(|t| t.get("pro")),
+    let (pro, pro_live) = parse_pricing_tier(
+        tiers_val.and_then(|t| find_pricing_tier(t, "pro")),
         "pro",
         "Pro 终身",
         "￥299",
@@ -262,6 +296,7 @@ pub fn build_purchase_info(pricing_body: Option<&Value>, qr_data_url: &str) -> V
         ],
         Some("推荐"),
     );
+    let live_ok = !server_fallback && (plus_live || pro_live);
     let fetched_at = if live_ok {
         "报价实时同步自 OSM 官方授权服务（auth.55565576.xyz）"
     } else {
@@ -1524,18 +1559,23 @@ mod tests {
 
     #[test]
     fn purchase_info_supports_live_pricing_and_fallback() {
-        let live = json!({
-            "tiers": {
-                "plus": { "price": 33, "original_price": 188, "library_limit": 8 },
-                "pro": { "price": 66, "original_price": 299, "summary": "媒体库无限制" }
-            }
+        let live_array = json!({
+            "success": true,
+            "ok": true,
+            "source": "PAY_AMOUNT_TIER_MAP",
+            "currency": "CNY",
+            "tiers": [
+                { "tier": "PLUS", "plan": "plus", "key": "plus", "label": "Plus 终身", "amount_cents": 3300, "amount": "33", "currency": "CNY", "note": "最多 8 个媒体库" },
+                { "tier": "PRO", "plan": "pro", "key": "pro", "label": "Pro 终身", "amount_cents": 6600, "amount": "66", "currency": "CNY", "note": "媒体库无限制" }
+            ],
+            "fallback": false
         });
-        let info = build_purchase_info(Some(&live), "data:image/jpeg;base64,AA==");
+        let info = build_purchase_info(Some(&live_array), "data:image/jpeg;base64,AA==");
         assert_eq!(info["tiers"][0]["price"], "￥33");
-        assert_eq!(info["tiers"][0]["original_price"], "￥188");
         assert_eq!(info["tiers"][0]["summary"], "最多 8 个媒体库");
         assert_eq!(info["tiers"][1]["price"], "￥66");
-        assert_eq!(info["tiers"][1]["original_price"], "￥299");
+        assert_eq!(info["tiers"][1]["summary"], "媒体库无限制");
+        assert!(info["fetched_at"].as_str().unwrap().contains("实时同步"));
         assert!(
             info["notices"][0]["title"]
                 .as_str()
@@ -1549,6 +1589,51 @@ mod tests {
                 .iter()
                 .any(|l| l["url"] == OFFICIAL_WIKI_URL)
         );
+
+        let cents = json!({
+            "tiers": [
+                { "key": "plus", "amount_cents": 3350, "original_amount_cents": 18800, "note": "活动价" }
+            ],
+            "fallback": false
+        });
+        let cents_info = build_purchase_info(Some(&cents), "data:image/jpeg;base64,AA==");
+        assert_eq!(cents_info["tiers"][0]["price"], "￥33.50");
+        assert_eq!(cents_info["tiers"][0]["original_price"], "￥188");
+        assert_eq!(cents_info["tiers"][0]["summary"], "活动价");
+        assert!(
+            cents_info["fetched_at"]
+                .as_str()
+                .unwrap()
+                .contains("实时同步")
+        );
+
+        let live_object = json!({
+            "tiers": {
+                "plus": { "price": 33, "original_price": 188, "library_limit": 8 },
+                "pro": { "price": 66, "original_price": 299, "summary": "媒体库无限制" }
+            }
+        });
+        let obj_info = build_purchase_info(Some(&live_object), "data:image/jpeg;base64,AA==");
+        assert_eq!(obj_info["tiers"][0]["price"], "￥33");
+        assert_eq!(obj_info["tiers"][0]["original_price"], "￥188");
+        assert_eq!(obj_info["tiers"][0]["summary"], "最多 8 个媒体库");
+        assert_eq!(obj_info["tiers"][1]["price"], "￥66");
+        assert_eq!(obj_info["tiers"][1]["original_price"], "￥299");
+        assert!(
+            obj_info["fetched_at"]
+                .as_str()
+                .unwrap()
+                .contains("实时同步")
+        );
+
+        let server_fb = json!({
+            "tiers": [
+                { "key": "plus", "amount_cents": 18800, "note": "最多 8 个媒体库" }
+            ],
+            "fallback": true
+        });
+        let fb_info = build_purchase_info(Some(&server_fb), "data:image/jpeg;base64,AA==");
+        assert!(fb_info["fetched_at"].as_str().unwrap().contains("参考价"));
 
         let fallback = build_purchase_info(None, "data:image/jpeg;base64,AA==");
         assert_eq!(fallback["tiers"][0]["price"], "￥188");

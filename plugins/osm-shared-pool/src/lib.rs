@@ -843,7 +843,13 @@ mod guest {
 
     fn purchase_info() -> String {
         let cfg = config();
-        let pricing = auth_post(&cfg, &json!({ "action": "pricing" })).ok();
+        let pricing = match auth_post(&cfg, &json!({ "action": "pricing" })) {
+            Ok(v) => Some(v),
+            Err(e) => {
+                log_warn(&format!("[获取实时报价失败] {}: {}", e.code, e.message));
+                None
+            }
+        };
         let qr_data_url = format!(
             "data:image/jpeg;base64,{}",
             protocol::base64_encode(OFFICIAL_QR_JPG)
