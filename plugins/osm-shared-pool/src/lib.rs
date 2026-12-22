@@ -1,4 +1,4 @@
-//! OSM / ETKvNext shared pool plugin for Meridian.
+//! OSM shared pool plugin for Meridian.
 
 #[cfg(any(test, target_arch = "wasm32"))]
 mod ledger;
@@ -27,7 +27,7 @@ mod guest {
     const TIMEOUT_MS: u32 = 15_000;
     const RELAY_TIMEOUT_MS: u32 = 75_000;
     const QUOTA_KV_KEY: &str = "last_quota";
-    const NOT_CONNECTED: &str = "请先填写 Pro 授权码并点击「激活 / 换绑并连接」";
+    const OFFICIAL_QR_JPG: &[u8] = include_bytes!("../assets/ptskm.jpg");
 
     struct OsmSharedPool;
 
@@ -81,11 +81,10 @@ mod guest {
         )?)
     }
 
-    fn identity(cfg: &Value) -> (&'static str, String) {
-        (
-            protocol::client_family(cfg.get("client_family").and_then(Value::as_str)),
-            protocol::client_version(cfg.get("client_version").and_then(Value::as_str)),
-        )
+    const NOT_CONNECTED: &str = "请先填写 Pro 授权码并点击「激活 / 换绑并连接」";
+
+    fn client_version(cfg: &Value) -> String {
+        protocol::client_version(cfg.get("client_version").and_then(Value::as_str))
     }
 
     fn secret(name: &str) -> Result<Option<String>, PluginError> {
@@ -134,12 +133,12 @@ mod guest {
     }
 
     fn auth_post(cfg: &Value, payload: &Value) -> Result<Value, PluginError> {
-        let (family, version) = identity(cfg);
+        let version = client_version(cfg);
         let url = auth_base(cfg)?;
         let r = send_raw(
             "POST",
             url,
-            protocol::auth_headers(family, &version),
+            protocol::auth_headers(&version),
             Some(payload),
             TIMEOUT_MS,
         )?;
@@ -157,7 +156,7 @@ mod guest {
         with_identity: bool,
         timeout_ms: u32,
     ) -> Result<Value, PluginError> {
-        let (family, version) = identity(cfg);
+        let version = client_version(cfg);
         let id_hash = if with_identity {
             let sid = secret("server_id")?.ok_or_else(|| err("NOT_CONFIGURED", NOT_CONNECTED))?;
             Some(protocol::sha256_hex(&sid))
@@ -165,8 +164,7 @@ mod guest {
             None
         };
         let url = format!("{}{path}", center_base(cfg)?);
-        let headers =
-            protocol::center_headers(family, &version, id_hash.as_deref(), body.is_some());
+        let headers = protocol::center_headers(&version, id_hash.as_deref(), body.is_some());
         let r = send_raw(method, url, headers, body, timeout_ms)?;
         if r.ok() {
             Ok(r.body)
@@ -220,10 +218,10 @@ mod guest {
         host_secrets::set_secret("server_id", Some(&server_id))?;
         host_secrets::set_secret("sign_secret", Some(&sign_secret))?;
 
-        let (_, version) = identity(&cfg);
+        let version = client_version(&cfg);
         let server_id_hash = protocol::sha256_hex(&server_id);
         let reg_payload = json!({
-            "name": if protocol::client_family(cfg.get("client_family").and_then(Value::as_str)) == "etkn" { "ETKN" } else { "OSM" },
+            "name": "OSM",
             "server_id_hash": server_id_hash,
             "rapid_sign_service": {
                 "protocol": protocol::RAPID_PROTOCOL,
@@ -280,7 +278,7 @@ mod guest {
     fn sync_pro_quota(cfg: &Value) -> Result<String, PluginError> {
         let server_id = secret("server_id")?.ok_or_else(|| err("NOT_CONFIGURED", NOT_CONNECTED))?;
         let license_key = secret("license_key")?.unwrap_or_default();
-        let (_, version) = identity(cfg);
+        let version = client_version(cfg);
         let auth_res = auth_post(
             cfg,
             &json!({
@@ -607,7 +605,6 @@ mod guest {
         let sign_check =
             cfg_str(&payload, "sign_check").ok_or_else(|| err("BAD_REQUEST", "缺少 sign_check"))?;
         let (start, end) = protocol::parse_sign_range(&sign_check, size_bytes)?;
-        let (family, _) = identity(&cfg);
 
         let mut excluded: Vec<String> = Vec::new();
         let mut last_holder_err: Option<String> = None;
@@ -623,7 +620,7 @@ mod guest {
                 "sign_key": payload.get("sign_key"),
                 "sign_check": sign_check,
                 "exclude_holder_ids": excluded,
-                "request_meta_json": { "client": if family == "etkn" { "ETKvNext" } else { "OSM" } },
+                "request_meta_json": { "client": "OSM" },
             });
             let created = match center_call(
                 &cfg,
@@ -844,6 +841,16 @@ mod guest {
         }
     }
 
+    fn purchase_info() -> String {
+        let cfg = config();
+        let pricing = auth_post(&cfg, &json!({ "action": "pricing" })).ok();
+        let qr_data_url = format!(
+            "data:image/jpeg;base64,{}",
+            protocol::base64_encode(OFFICIAL_QR_JPG)
+        );
+        protocol::build_purchase_info(pricing.as_ref(), &qr_data_url).to_string()
+    }
+
     impl Actions for OsmSharedPool {
         fn handle_action(action_id: String, payload_json: String) -> Result<String, PluginError> {
             match action_id.as_str() {
@@ -851,6 +858,7 @@ mod guest {
                 "test" => test_conn(),
                 "checkin" => sync_pro_quota(&config()),
                 "points" => Ok(points_view()),
+                "purchase_info" => Ok(purchase_info()),
                 "resolve" => resolve(&payload_json),
                 "rapid_prepare" => rapid_prepare(&payload_json),
                 "rapid_sign" => rapid_sign(&payload_json),

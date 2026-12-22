@@ -1,17 +1,17 @@
 [plugin]
 id = "org.meridian.osm-shared-pool"
 name = "OSM 共享池"
-version = "0.1.1"
+version = "0.2.0"
 api_version = "1.0"
 runtime = "wasm"
 entry = "plugin.wasm"
 capabilities = ["search", "task"]
 allow_clone = false
-min_meridian_version = "0.7.8"
+min_meridian_version = "0.7.11"
 license = "MIT"
 author = "Alumos"
 homepage = "https://github.com/Alumos/meridian-plugins/tree/main/plugins/osm-shared-pool"
-description = "连接 OSM / ETKvNext 共享池，按 TMDb 查找资源并支持 115 分享转存与 115 远端签名秒传双通道入库，可每日自动同步 Plus / Pro 额度。"
+description = "连接 OSM 共享池，按 TMDb 查找资源并支持 115 分享转存与单集/批量选集秒传双通道，可每日自动同步 Plus / Pro 额度，并内置原作者官方授权与文档入口。"
 
 [permissions]
 http_domains = ["shared.55565576.xyz", "auth.55565576.xyz"]

@@ -1,4 +1,4 @@
-//! Host-independent protocol helpers for the OSM / ETKvNext shared pool.
+//! Host-independent protocol helpers for the OSM shared pool.
 
 use std::collections::HashSet;
 
@@ -7,8 +7,9 @@ use sha2::{Digest, Sha256};
 
 pub const DEFAULT_CENTER: &str = "https://shared.55565576.xyz";
 pub const DEFAULT_AUTH: &str = "https://auth.55565576.xyz";
-pub const DEFAULT_FAMILY: &str = "osm";
 pub const DEFAULT_VERSION: &str = "1.0.49";
+pub const OFFICIAL_WIKI_URL: &str = "https://hbq0405.github.io/emby-toolkit/zh/";
+pub const OFFICIAL_BOT_URL: &str = "https://t.me/metkd_bot";
 pub const LIFETIME_EXPIRE: &str = "2099-12-31T23:59:59Z";
 pub const RAPID_PROTOCOL: &str = "direct-v1";
 const MAX_SIGN_BYTES: u64 = 1024 * 1024;
@@ -93,13 +94,6 @@ pub fn validate_base_url(
     Ok(raw.trim_end_matches('/').to_owned())
 }
 
-pub fn client_family(configured: Option<&str>) -> &'static str {
-    match configured.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-        Some("etkn" | "etkvnext") => "etkn",
-        _ => DEFAULT_FAMILY,
-    }
-}
-
 pub fn client_version(configured: Option<&str>) -> String {
     configured
         .map(str::trim)
@@ -109,7 +103,6 @@ pub fn client_version(configured: Option<&str>) -> String {
 }
 
 pub fn center_headers(
-    family: &str,
     version: &str,
     server_id_hash: Option<&str>,
     has_body: bool,
@@ -118,33 +111,190 @@ pub fn center_headers(
     if has_body {
         h.push(("content-type".to_owned(), "application/json".to_owned()));
     }
-    if family == "etkn" {
-        h.push(("user-agent".to_owned(), format!("ETKvNext/{version}")));
-        h.push(("x-client-version".to_owned(), version.to_owned()));
-        h.push(("x-etk-version".to_owned(), version.to_owned()));
-        h.push(("x-etkn-version".to_owned(), version.to_owned()));
-    } else {
-        h.push(("user-agent".to_owned(), format!("OSM/{version}")));
-        h.push(("x-client-version".to_owned(), version.to_owned()));
-        h.push(("x-osm-version".to_owned(), version.to_owned()));
-    }
+    h.push(("user-agent".to_owned(), format!("OSM/{version}")));
+    h.push(("x-client-version".to_owned(), version.to_owned()));
+    h.push(("x-osm-version".to_owned(), version.to_owned()));
     if let Some(hash) = server_id_hash.filter(|s| !s.is_empty()) {
         h.push(("x-server-id-hash".to_owned(), hash.to_owned()));
     }
     h
 }
 
-pub fn auth_headers(family: &str, version: &str) -> Vec<(String, String)> {
-    let ua = if family == "etkn" {
-        format!("ETKvNext/{version}")
-    } else {
-        format!("OSM/{version}")
-    };
+pub fn auth_headers(version: &str) -> Vec<(String, String)> {
     vec![
         ("content-type".to_owned(), "application/json".to_owned()),
         ("accept".to_owned(), "application/json".to_owned()),
-        ("user-agent".to_owned(), ua),
+        ("user-agent".to_owned(), format!("OSM/{version}")),
     ]
+}
+
+/// Encodes raw bytes with the standard Base64 alphabet (with `=` padding).
+pub fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = if chunk.len() > 1 {
+            u32::from(chunk[1])
+        } else {
+            0
+        };
+        let b2 = if chunk.len() > 2 {
+            u32::from(chunk[2])
+        } else {
+            0
+        };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn format_cny(val: Option<&Value>) -> Option<String> {
+    let raw = match val? {
+        Value::Number(n) => n.as_f64()?,
+        Value::String(s) => s.trim().parse::<f64>().ok()?,
+        _ => return None,
+    };
+    if !raw.is_finite() || raw <= 0.0 {
+        return None;
+    }
+    if (raw - raw.round()).abs() < 0.005 {
+        Some(format!("￥{}", raw.round() as i64))
+    } else {
+        Some(format!("￥{raw:.2}"))
+    }
+}
+
+fn parse_pricing_tier(
+    raw: Option<&Value>,
+    id: &str,
+    default_name: &str,
+    default_price: &str,
+    default_summary: &str,
+    default_features: &[&str],
+    badge: Option<&str>,
+) -> Value {
+    let mut name = default_name.to_owned();
+    let mut price = default_price.to_owned();
+    let mut original_price: Option<String> = None;
+    let mut summary = default_summary.to_owned();
+    if let Some(obj) = raw.and_then(Value::as_object) {
+        if let Some(label) = text_field(raw.unwrap_or(&Value::Null), &["label", "name", "title"]) {
+            name = label;
+        }
+        if let Some(p) = format_cny(
+            obj.get("price")
+                .or_else(|| obj.get("current_price"))
+                .or_else(|| obj.get("amount")),
+        ) {
+            price = p;
+        }
+        if let Some(orig) = format_cny(obj.get("original_price").or_else(|| obj.get("list_price")))
+            && orig != price
+        {
+            original_price = Some(orig);
+        }
+        if let Some(desc) = text_field(
+            raw.unwrap_or(&Value::Null),
+            &["summary", "description", "subtitle"],
+        ) {
+            summary = desc;
+        } else if let Some(limit) = opt_u64(
+            obj.get("library_limit")
+                .or_else(|| obj.get("max_libraries")),
+        ) && limit > 0
+        {
+            summary = format!("最多 {limit} 个媒体库");
+        }
+    }
+    json!({
+        "id": id,
+        "name": name,
+        "price": price,
+        "original_price": original_price,
+        "badge": badge,
+        "summary": summary,
+        "features": default_features,
+    })
+}
+
+/// Builds the generic `PluginInfoTab` payload displaying OSM official authorization channels.
+pub fn build_purchase_info(pricing_body: Option<&Value>, qr_data_url: &str) -> Value {
+    let tiers_obj = pricing_body.and_then(|v| v.get("tiers"));
+    let live_ok = tiers_obj
+        .and_then(Value::as_object)
+        .is_some_and(|m| !m.is_empty());
+    let plus = parse_pricing_tier(
+        tiers_obj.and_then(|t| t.get("plus")),
+        "plus",
+        "Plus 终身",
+        "￥188",
+        "最多 8 个媒体库",
+        &[
+            "共享池资源检索与 115 入库",
+            "每日按档位获赠共享池额度",
+            "永久授权支持换绑",
+        ],
+        Some("轻量之选"),
+    );
+    let pro = parse_pricing_tier(
+        tiers_obj.and_then(|t| t.get("pro")),
+        "pro",
+        "Pro 终身",
+        "￥299",
+        "媒体库无限制",
+        &[
+            "共享池完整检索与双通道入库",
+            "每日按档位获赠更高额度",
+            "永久授权支持换绑",
+        ],
+        Some("推荐"),
+    );
+    let fetched_at = if live_ok {
+        "报价实时同步自 OSM 官方授权服务（auth.55565576.xyz）"
+    } else {
+        "未能实时获取当前优惠价，以上为参考价，请以作者官方报价为准"
+    };
+    json!({
+        "title": "获取 OSM 官方授权",
+        "subtitle": "所有费用均直接归属 OSM 原作者，Meridian 插件不收取任何费用，也不经手任何交易。",
+        "badges": ["原作者官方收款码", "支持微信扫码"],
+        "tiers": [plus, pro],
+        "qr": {
+            "title": "微信扫码付款（原作者官方收款码）",
+            "image_data_url": qr_data_url,
+            "caption": "付款时无需备注敏感信息，完成后请保留微信支付交易单号用于兑换。"
+        },
+        "steps": [
+            "选择 Plus 或 Pro 档位，使用微信扫描左侧收款码完成付款。",
+            "在微信账单中复制本次付款的「交易单号」。",
+            "点击下方「联系 @ETK大管家」发送付款凭证与交易单号，领取授权码。",
+            "切回「插件设置」分页填入授权码，点击「激活 / 换绑并连接」。"
+        ],
+        "notices": [
+            {
+                "title": "共享池贡献点充值说明",
+                "body": "若每日获赠额度不够用，可同样扫描上方作者官方微信收款码进行共享池贡献点充值。付款后将微信支付单号与你在 OSM 中心绑定的 Telegram 账号（TGID）发给 @ETK大管家 即可入账。选集转存功能可按需勾选单集秒传，避免整季秒传消耗过多点数。"
+            }
+        ],
+        "links": [
+            { "label": "联系 @ETK大管家 兑换授权 / 充值", "url": OFFICIAL_BOT_URL },
+            { "label": "OSM 官方文档 (Wiki)", "url": OFFICIAL_WIKI_URL }
+        ],
+        "fetched_at": fetched_at,
+    })
 }
 
 fn detail_text(body: &Value) -> String {
@@ -882,10 +1032,13 @@ pub fn parse_cloud_search(
             "share_valid": share_valid,
         });
 
+        let expandable = source_kind == "logical_season" || files_est > 1;
         let extra = json!({
             "pan": "115",
             "delivery": delivery,
             "unlock_points": unlock_points,
+            "file_count": files_est,
+            "expandable": expandable,
             "osm_source": osm_source,
         });
         out.push(Candidate {
@@ -1191,16 +1344,24 @@ pub fn build_rapid_plan(source: &Value, files: &[Value]) -> Result<Value, Fail> 
             let id = source_id_of_kind(f, &f_kind);
             if id.is_empty() { source_id.clone() } else { id }
         };
-        plan_files.push(json!({
+        let episode_number = opt_i64(f.get("episode_number").or_else(|| f.get("ep_num")))
+            .filter(|&e| e > 0)
+            .and_then(|e| u32::try_from(e).ok());
+        let mut entry = json!({
             "file_name": file_name,
             "sha1": sha1,
             "size_bytes": size_bytes,
             "pre_sha1": pre_sha1,
+            "points": 1,
             "token": {
                 "source_kind": f_kind,
                 "source_id": f_id,
             }
-        }));
+        });
+        if let (Some(ep), Some(obj)) = (episode_number, entry.as_object_mut()) {
+            obj.insert("episode_number".to_owned(), json!(ep));
+        }
+        plan_files.push(entry);
     }
     if plan_files.is_empty() {
         return Err(fail(
@@ -1343,19 +1504,65 @@ mod tests {
     }
 
     #[test]
-    fn headers_match_osm_and_etkn_families() {
-        let h = to_map(center_headers("osm", "1.0.49", Some("abc"), true));
+    fn headers_use_osm_only() {
+        let h = to_map(center_headers("1.0.49", Some("abc"), true));
         assert_eq!(h["user-agent"], "OSM/1.0.49");
         assert_eq!(h["x-client-version"], "1.0.49");
         assert_eq!(h["x-osm-version"], "1.0.49");
         assert_eq!(h["x-server-id-hash"], "abc");
         assert!(!h.contains_key("x-etkn-version"));
+        assert!(!h.contains_key("x-etk-version"));
 
-        let h2 = to_map(center_headers("etkn", "1.4.30", None, false));
-        assert_eq!(h2["user-agent"], "ETKvNext/1.4.30");
-        assert_eq!(h2["x-etkn-version"], "1.4.30");
+        let h2 = to_map(center_headers("1.0.49", None, false));
+        assert_eq!(h2["user-agent"], "OSM/1.0.49");
         assert!(!h2.contains_key("x-server-id-hash"));
         assert!(!h2.contains_key("content-type"));
+
+        let ah = to_map(auth_headers("1.0.49"));
+        assert_eq!(ah["user-agent"], "OSM/1.0.49");
+    }
+
+    #[test]
+    fn purchase_info_supports_live_pricing_and_fallback() {
+        let live = json!({
+            "tiers": {
+                "plus": { "price": 33, "original_price": 188, "library_limit": 8 },
+                "pro": { "price": 66, "original_price": 299, "summary": "媒体库无限制" }
+            }
+        });
+        let info = build_purchase_info(Some(&live), "data:image/jpeg;base64,AA==");
+        assert_eq!(info["tiers"][0]["price"], "￥33");
+        assert_eq!(info["tiers"][0]["original_price"], "￥188");
+        assert_eq!(info["tiers"][0]["summary"], "最多 8 个媒体库");
+        assert_eq!(info["tiers"][1]["price"], "￥66");
+        assert_eq!(info["tiers"][1]["original_price"], "￥299");
+        assert!(
+            info["notices"][0]["title"]
+                .as_str()
+                .unwrap()
+                .contains("贡献点")
+        );
+        assert!(
+            info["links"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|l| l["url"] == OFFICIAL_WIKI_URL)
+        );
+
+        let fallback = build_purchase_info(None, "data:image/jpeg;base64,AA==");
+        assert_eq!(fallback["tiers"][0]["price"], "￥188");
+        assert_eq!(fallback["tiers"][1]["price"], "￥299");
+        assert!(fallback["fetched_at"].as_str().unwrap().contains("参考价"));
+    }
+
+    #[test]
+    fn base64_encode_matches_standard_vectors() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
     }
 
     #[test]
@@ -1445,8 +1652,8 @@ mod tests {
         });
         let manifest = json!({
             "files": [
-                { "asset_id": "a1", "file_name": "Show.S01E01.mkv", "sha1": "a".repeat(40), "size": 100 },
-                { "asset_id": "a2", "file_name": "Show.S01E02.mkv", "sha1": "b".repeat(40), "size": 200 }
+                { "asset_id": "a1", "file_name": "Show.S01E01.mkv", "sha1": "a".repeat(40), "size": 100, "episode_number": 1 },
+                { "asset_id": "a2", "file_name": "Show.S01E02.mkv", "sha1": "b".repeat(40), "size": 200, "episode_number": 2 }
             ]
         });
         let files = extract_rapid_files(&manifest, "logical_episode");
@@ -1454,6 +1661,8 @@ mod tests {
         assert_eq!(plan["kind"], "p115_rapid");
         assert_eq!(plan["atomic"], true);
         assert_eq!(plan["folder_name"], "Show (2025) {tmdb=123} - Season 01");
+        assert_eq!(plan["files"][0]["episode_number"], 1);
+        assert_eq!(plan["files"][0]["points"], 1);
         assert_eq!(plan["files"][0]["token"]["source_kind"], "logical_episode");
         assert_eq!(plan["files"][0]["token"]["source_id"], "a1");
     }
