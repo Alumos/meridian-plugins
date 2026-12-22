@@ -167,7 +167,7 @@
       "license": "MIT",
       "min_meridian_version": "0.7.11",
       "name": "OSM 共享池",
-      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.osm-shared-pool-0.2.1.tar.gz",
+      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.osm-shared-pool-0.2.2.tar.gz",
       "permissions": {
         "config_domains": [
           "center_url",
@@ -184,9 +184,9 @@
           "sign_secret"
         ]
       },
-      "sha256": "05360c6aa06a326c2a08b956fb4d96222cdb11edeb5305ef328f0f0a2ee99b07",
-      "size": 364841,
-      "version": "0.2.1"
+      "sha256": "163a4e479921cf99eacc45eb5078dac4405bcb7b11c56923bbb1abb4f213e6c6",
+      "size": 304231,
+      "version": "0.2.2"
     },
     {
       "api_version": "1.0",
