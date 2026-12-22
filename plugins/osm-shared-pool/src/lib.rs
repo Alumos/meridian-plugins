@@ -27,7 +27,7 @@ mod guest {
     const TIMEOUT_MS: u32 = 15_000;
     const RELAY_TIMEOUT_MS: u32 = 75_000;
     const QUOTA_KV_KEY: &str = "last_quota";
-    const OFFICIAL_QR_JPG: &[u8] = include_bytes!("../assets/ptskm.jpg");
+    const OFFICIAL_QR_DATA_URL: &str = include_str!(concat!(env!("OUT_DIR"), "/ptskm.dataurl"));
 
     struct OsmSharedPool;
 
@@ -106,13 +106,19 @@ mod guest {
             .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
     }
 
-    fn send_raw(
+    struct RawReply {
+        status: u16,
+        retry_after: Option<u64>,
+        body: Vec<u8>,
+    }
+
+    fn send_raw_bytes(
         method: &str,
         url: String,
         headers: Vec<(String, String)>,
         body: Option<&Value>,
         timeout_ms: u32,
-    ) -> Result<Reply, PluginError> {
+    ) -> Result<RawReply, PluginError> {
         let resp = host_http::send(&HttpRequest {
             method: method.to_owned(),
             url,
@@ -125,10 +131,25 @@ mod guest {
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case("retry-after"))
             .and_then(|(_, v)| v.trim().parse().ok());
-        Ok(Reply {
+        Ok(RawReply {
             status: resp.status,
             retry_after,
-            body: serde_json::from_slice(&resp.body).unwrap_or(Value::Null),
+            body: resp.body,
+        })
+    }
+
+    fn send_raw(
+        method: &str,
+        url: String,
+        headers: Vec<(String, String)>,
+        body: Option<&Value>,
+        timeout_ms: u32,
+    ) -> Result<Reply, PluginError> {
+        let r = send_raw_bytes(method, url, headers, body, timeout_ms)?;
+        Ok(Reply {
+            status: r.status,
+            retry_after: r.retry_after,
+            body: serde_json::from_slice(&r.body).unwrap_or(Value::Null),
         })
     }
 
@@ -148,14 +169,14 @@ mod guest {
         Ok(r.body)
     }
 
-    fn center_call(
+    fn center_call_bytes(
         cfg: &Value,
         method: &str,
         path: &str,
         body: Option<&Value>,
         with_identity: bool,
         timeout_ms: u32,
-    ) -> Result<Value, PluginError> {
+    ) -> Result<Vec<u8>, PluginError> {
         let version = client_version(cfg);
         let id_hash = if with_identity {
             let sid = secret("server_id")?.ok_or_else(|| err("NOT_CONFIGURED", NOT_CONNECTED))?;
@@ -165,12 +186,29 @@ mod guest {
         };
         let url = format!("{}{path}", center_base(cfg)?);
         let headers = protocol::center_headers(&version, id_hash.as_deref(), body.is_some());
-        let r = send_raw(method, url, headers, body, timeout_ms)?;
-        if r.ok() {
+        let r = send_raw_bytes(method, url, headers, body, timeout_ms)?;
+        if (200..300).contains(&r.status) {
             Ok(r.body)
         } else {
-            Err(protocol::center_failure(&r, &version).into())
+            let err_reply = Reply {
+                status: r.status,
+                retry_after: r.retry_after,
+                body: serde_json::from_slice(&r.body).unwrap_or(Value::Null),
+            };
+            Err(protocol::center_failure(&err_reply, &version).into())
         }
+    }
+
+    fn center_call(
+        cfg: &Value,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+        with_identity: bool,
+        timeout_ms: u32,
+    ) -> Result<Value, PluginError> {
+        let bytes = center_call_bytes(cfg, method, path, body, with_identity, timeout_ms)?;
+        Ok(serde_json::from_slice(&bytes).unwrap_or(Value::Null))
     }
 
     fn activate() -> Result<String, PluginError> {
@@ -334,7 +372,7 @@ mod guest {
         let cfg = config();
         let me = center_call(&cfg, "GET", "/api/v1/me", None, true, TIMEOUT_MS);
         let quota = center_call(&cfg, "GET", "/api/v1/pro-quota/me", None, true, TIMEOUT_MS).ok();
-        let ledger_items = center_call(
+        let ledger_rows = center_call_bytes(
             &cfg,
             "GET",
             "/api/v1/credit/ledger?limit=50",
@@ -343,12 +381,12 @@ mod guest {
             TIMEOUT_MS,
         )
         .ok()
-        .and_then(|v| v.get("items").and_then(Value::as_array).cloned())
+        .map(|bytes| ledger::parse_ledger_items_bytes(&bytes))
         .unwrap_or_default();
-        ledger::format_points_view(
+        ledger::format_points_view_rows(
             me.as_ref().map_err(|e| e.message.clone()),
             quota.as_ref(),
-            &ledger_items,
+            &ledger_rows,
         )
         .to_string()
     }
@@ -386,10 +424,10 @@ mod guest {
             .append_pair("item_type", item_type)
             .append_pair("tmdb_id", tmdb_id)
             .append_pair("order_by", "latest")
-            .append_pair("limit", "100")
+            .append_pair("limit", "25")
             .append_pair("offset", "0")
             .finish();
-        let body = center_call(
+        let raw = center_call_bytes(
             &cfg,
             "GET",
             &format!("/api/v1/sources/cloud-search?{query}"),
@@ -397,7 +435,8 @@ mod guest {
             true,
             TIMEOUT_MS,
         )?;
-        let items = protocol::parse_cloud_search(&body, q.season, prefer_share, include_episodes);
+        let items =
+            protocol::parse_cloud_search_bytes(raw, q.season, prefer_share, include_episodes);
         Ok(items
             .into_iter()
             .map(|c| SearchCandidate {
@@ -464,7 +503,7 @@ mod guest {
             source_kind.as_str()
         };
         if source_kind == "logical_season" {
-            let manifest = center_call(
+            let raw = center_call_bytes(
                 &cfg,
                 "GET",
                 &format!("/api/v1/logical-seasons/{source_id}/manifest"),
@@ -472,7 +511,7 @@ mod guest {
                 true,
                 TIMEOUT_MS,
             )?;
-            files = protocol::extract_manifest_files(&manifest);
+            files = protocol::parse_manifest_bytes(&raw);
             if files.is_empty() {
                 log_warn(&format!(
                     "manifest returned no usable episodes for logical_season {source_id}"
@@ -496,7 +535,7 @@ mod guest {
                     .append_pair("hub_id", &hub_id)
                     .append_pair("tmdb_id", &tmdb_id)
                     .append_pair("item_type", &item_type)
-                    .append_pair("limit", "500")
+                    .append_pair("limit", "100")
                     .append_pair("include_people", "0");
                 if let Some(s) = source.get("season_number").and_then(Value::as_u64) {
                     qs.append_pair("season_number", &s.to_string());
@@ -517,7 +556,7 @@ mod guest {
                         .append_pair("source_id", &source_id)
                         .append_pair("source_ids", &source_id)
                         .append_pair("hub_id", &hub_id)
-                        .append_pair("limit", "500")
+                        .append_pair("limit", "100")
                         .append_pair("offset", "0")
                         .finish();
                     let children = center_call(
@@ -533,8 +572,7 @@ mod guest {
             }
         }
         let selected = protocol::select_files_for_source(&source, files);
-        let plan = protocol::build_rapid_plan(&source, &selected)?;
-        Ok(plan.to_string())
+        Ok(protocol::build_rapid_plan_json(&source, &selected)?)
     }
 
     fn rapid_prepare(payload_json: &str) -> Result<String, PluginError> {
@@ -850,11 +888,7 @@ mod guest {
                 None
             }
         };
-        let qr_data_url = format!(
-            "data:image/jpeg;base64,{}",
-            protocol::base64_encode(OFFICIAL_QR_JPG)
-        );
-        protocol::build_purchase_info(pricing.as_ref(), &qr_data_url).to_string()
+        protocol::build_purchase_info_json_trusted_qr(pricing.as_ref(), OFFICIAL_QR_DATA_URL)
     }
 
     impl Actions for OsmSharedPool {

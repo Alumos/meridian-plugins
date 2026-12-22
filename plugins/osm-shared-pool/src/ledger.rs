@@ -1,10 +1,298 @@
 //! Host-independent ledger and quota formatting for Meridian's `PluginPointsPanel`.
 
+use serde::de::{self, Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::fmt;
 
 const MAX_HISTORY: usize = 60;
 const MAX_TITLE: usize = 80;
+
+#[derive(Debug, Default, Clone)]
+pub struct LedgerRow {
+    pub event_type: String,
+    pub event_label: String,
+    pub subject: Option<String>,
+    pub delta: i64,
+    pub balance: Option<i64>,
+    pub at: i64,
+}
+
+#[derive(Default)]
+struct OptStr(Option<String>);
+
+impl<'de> Deserialize<'de> for OptStr {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = OptStr;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("optional string")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                let t = v.trim();
+                Ok(OptStr((!t.is_empty()).then(|| t.to_owned())))
+            }
+            fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+                self.visit_str(&v)
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptStr(None))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptStr(None))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptStr(None))
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(OptStr(None))
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(OptStr(None))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(OptStr(None))
+            }
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(OptStr(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(OptStr(None))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct OptI64(Option<i64>);
+
+impl<'de> Deserialize<'de> for OptI64 {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = OptI64;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("optional integer")
+            }
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(OptI64(Some(v)))
+            }
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(OptI64(i64::try_from(v).ok()))
+            }
+            fn visit_f64<E: de::Error>(self, v: f64) -> Result<Self::Value, E> {
+                Ok(OptI64(v.is_finite().then_some(v as i64)))
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(OptI64(v.trim().parse::<i64>().ok()))
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptI64(None))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptI64(None))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptI64(None))
+            }
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(OptI64(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(OptI64(None))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct OptTs(i64);
+
+impl<'de> Deserialize<'de> for OptTs {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = OptTs;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("timestamp")
+            }
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(OptTs(if v > 10_000_000_000 { v / 1000 } else { v }))
+            }
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                let n = i64::try_from(v).unwrap_or(0);
+                Ok(OptTs(if n > 10_000_000_000 { n / 1000 } else { n }))
+            }
+            fn visit_f64<E: de::Error>(self, v: f64) -> Result<Self::Value, E> {
+                let n = if v.is_finite() { v as i64 } else { 0 };
+                Ok(OptTs(if n > 10_000_000_000 { n / 1000 } else { n }))
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(OptTs(parse_timestamp_str(v)))
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptTs(0))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptTs(0))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptTs(0))
+            }
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(OptTs(0))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(OptTs(0))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawLedgerMeta {
+    event_type: OptStr,
+    reason: OptStr,
+    title: OptStr,
+    series_title: OptStr,
+    media_title: OptStr,
+    file_name: OptStr,
+}
+
+#[derive(Default)]
+struct OptMeta(Option<RawLedgerMeta>);
+
+impl<'de> Deserialize<'de> for OptMeta {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = OptMeta;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("optional ledger metadata object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                RawLedgerMeta::deserialize(de::value::MapAccessDeserializer::new(map))
+                    .map(|m| OptMeta(Some(m)))
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptMeta(None))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptMeta(None))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptMeta(None))
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(OptMeta(None))
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(OptMeta(None))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(OptMeta(None))
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(OptMeta(None))
+            }
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(OptMeta(None))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawLedgerItem {
+    event_type: OptStr,
+    event_label: OptStr,
+    reason: OptStr,
+    title: OptStr,
+    series_title: OptStr,
+    media_title: OptStr,
+    file_name: OptStr,
+    delta: OptI64,
+    points: OptI64,
+    amount: OptI64,
+    balance_after: OptI64,
+    balance: OptI64,
+    occurred_at: OptTs,
+    created_at: OptTs,
+    raw_payload: OptMeta,
+    raw_json: OptMeta,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawLedgerEnvelope {
+    items: Vec<RawLedgerItem>,
+}
+
+/// Parses `/api/v1/credit/ledger` directly into compact rows, skipping unused JSON fields.
+pub fn parse_ledger_items_bytes(raw: &[u8]) -> Vec<LedgerRow> {
+    let Ok(env) = serde_json::from_slice::<RawLedgerEnvelope>(raw) else {
+        return Vec::new();
+    };
+    env.items
+        .into_iter()
+        .take(MAX_HISTORY)
+        .map(|it| {
+            let meta = it.raw_payload.0.as_ref().or(it.raw_json.0.as_ref());
+            let event_type = it
+                .event_type
+                .0
+                .or_else(|| meta.and_then(|m| m.event_type.0.clone()))
+                .or(it.reason.0)
+                .or_else(|| meta.and_then(|m| m.reason.0.clone()))
+                .unwrap_or_default();
+            let subject = it
+                .title
+                .0
+                .or(it.series_title.0)
+                .or(it.media_title.0)
+                .or(it.file_name.0)
+                .or_else(|| {
+                    meta.and_then(|m| {
+                        m.title
+                            .0
+                            .clone()
+                            .or_else(|| m.series_title.0.clone())
+                            .or_else(|| m.media_title.0.clone())
+                            .or_else(|| m.file_name.0.clone())
+                    })
+                });
+            let delta = it.delta.0.or(it.points.0).or(it.amount.0).unwrap_or(0);
+            let balance = it.balance_after.0.or(it.balance.0);
+            let at = if it.occurred_at.0 != 0 {
+                it.occurred_at.0
+            } else {
+                it.created_at.0
+            };
+            LedgerRow {
+                event_type,
+                event_label: it.event_label.0.unwrap_or_default(),
+                subject,
+                delta,
+                balance,
+                at,
+            }
+        })
+        .collect()
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -163,18 +451,11 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
 }
 
 /// Parses ISO-8601 (`YYYY-MM-DDTHH:MM:SS[.fff][Z|+HH:MM]`) or Unix seconds/millis.
-pub fn parse_timestamp(value: Option<&Value>) -> i64 {
-    let Some(value) = value else { return 0 };
-    if let Some(n) = value.as_i64() {
-        return if n > 10_000_000_000 { n / 1000 } else { n };
-    }
-    if let Some(f) = value.as_f64() {
-        let n = f as i64;
-        return if n > 10_000_000_000 { n / 1000 } else { n };
-    }
-    let Some(raw) = value.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+pub fn parse_timestamp_str(raw: &str) -> i64 {
+    let raw = raw.trim();
+    if raw.is_empty() {
         return 0;
-    };
+    }
     if let Ok(n) = raw.parse::<i64>() {
         return if n > 10_000_000_000 { n / 1000 } else { n };
     }
@@ -229,10 +510,23 @@ pub fn parse_timestamp(value: Option<&Value>) -> i64 {
     days * 86_400 + hour * 3600 + min * 60 + sec - offset_secs
 }
 
-pub fn format_points_view(
+#[cfg(test)]
+pub fn parse_timestamp(value: Option<&Value>) -> i64 {
+    let Some(value) = value else { return 0 };
+    if let Some(n) = value.as_i64() {
+        return if n > 10_000_000_000 { n / 1000 } else { n };
+    }
+    if let Some(f) = value.as_f64() {
+        let n = f as i64;
+        return if n > 10_000_000_000 { n / 1000 } else { n };
+    }
+    value.as_str().map_or(0, parse_timestamp_str)
+}
+
+pub fn format_points_view_rows(
     me: Result<&Value, String>,
     pro_quota_resp: Option<&Value>,
-    ledger_items: &[Value],
+    ledger_rows: &[LedgerRow],
 ) -> Value {
     let (account, balance, error) = match me {
         Ok(me_val) => {
@@ -249,48 +543,23 @@ pub fn format_points_view(
         Err(msg) => (None, None, Some(msg)),
     };
 
-    let history: Vec<Value> = ledger_items
+    let history: Vec<Value> = ledger_rows
         .iter()
         .take(MAX_HISTORY)
-        .map(|item| {
-            let raw = item
-                .get("raw_payload")
-                .or_else(|| item.get("raw_json"))
-                .filter(|v| v.is_object());
-            let code = item
-                .get("event_type")
-                .or_else(|| raw.and_then(|r| r.get("event_type")))
-                .or_else(|| item.get("reason"))
-                .or_else(|| raw.and_then(|r| r.get("reason")))
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let fallback = item
-                .get("event_label")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let label = event_label(code, fallback);
-            let subject = ["title", "series_title", "media_title", "file_name"]
-                .iter()
-                .find_map(|k| {
-                    item.get(*k)
-                        .or_else(|| raw.and_then(|r| r.get(*k)))
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                });
-            let title = match subject {
-                Some(subj) if subj != code && subj != label => format!("{label} · {subj}"),
+        .map(|row| {
+            let label = event_label(&row.event_type, &row.event_label);
+            let title = match row.subject.as_deref() {
+                Some(subj) if subj != row.event_type && subj != label => {
+                    format!("{label} · {subj}")
+                }
                 _ => label,
             };
             let title: String = title.chars().take(MAX_TITLE).collect();
-            let delta = first_i64(item, &["delta", "points", "amount"]).unwrap_or(0);
-            let bal = first_i64(item, &["balance_after", "balance"]);
-            let at = parse_timestamp(item.get("occurred_at").or_else(|| item.get("created_at")));
             json!({
-                "at": at,
+                "at": row.at,
                 "title": title,
-                "points": delta,
-                "balance": bal,
+                "points": row.delta,
+                "balance": row.balance,
             })
         })
         .collect();
@@ -302,6 +571,17 @@ pub fn format_points_view(
         "history": history,
         "url": Value::Null,
     })
+}
+
+#[cfg(test)]
+pub fn format_points_view(
+    me: Result<&Value, String>,
+    pro_quota_resp: Option<&Value>,
+    ledger_items: &[Value],
+) -> Value {
+    let raw = serde_json::to_vec(&json!({ "items": ledger_items })).unwrap_or_default();
+    let rows = parse_ledger_items_bytes(&raw);
+    format_points_view_rows(me, pro_quota_resp, &rows)
 }
 
 #[cfg(test)]

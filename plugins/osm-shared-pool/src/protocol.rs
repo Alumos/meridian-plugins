@@ -1,7 +1,10 @@
 //! Host-independent protocol helpers for the OSM shared pool.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::fmt;
 
+use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -36,12 +39,6 @@ pub struct Reply {
     pub status: u16,
     pub retry_after: Option<u64>,
     pub body: Value,
-}
-
-impl Reply {
-    pub fn ok(&self) -> bool {
-        (200..300).contains(&self.status)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,39 +123,6 @@ pub fn auth_headers(version: &str) -> Vec<(String, String)> {
         ("accept".to_owned(), "application/json".to_owned()),
         ("user-agent".to_owned(), format!("OSM/{version}")),
     ]
-}
-
-/// Encodes raw bytes with the standard Base64 alphabet (with `=` padding).
-pub fn base64_encode(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b0 = u32::from(chunk[0]);
-        let b1 = if chunk.len() > 1 {
-            u32::from(chunk[1])
-        } else {
-            0
-        };
-        let b2 = if chunk.len() > 2 {
-            u32::from(chunk[2])
-        } else {
-            0
-        };
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
-        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(triple & 0x3f) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
 }
 
 fn format_cny(val: Option<&Value>) -> Option<String> {
@@ -263,8 +227,32 @@ fn parse_pricing_tier(
     )
 }
 
-/// Builds the generic `PluginInfoTab` payload displaying OSM official authorization channels.
-pub fn build_purchase_info(pricing_body: Option<&Value>, qr_data_url: &str) -> Value {
+const QR_SENTINEL: &str = "__MERIDIAN_QR_DATA_URL__";
+
+/// Builds the `PluginInfoTab` JSON string, splicing a pre-encoded ASCII data URL without
+/// running `serde_json` escaping across the ~166 KB payload.
+#[cfg(test)]
+pub fn build_purchase_info_json(pricing_body: Option<&Value>, qr_data_url: &str) -> String {
+    let safe_ascii = qr_data_url
+        .bytes()
+        .all(|b| b.is_ascii() && !matches!(b, b'"' | b'\\' | 0..=0x1f));
+    build_purchase_info_json_inner(pricing_body, qr_data_url, safe_ascii)
+}
+
+/// Same as [`build_purchase_info_json`], for compile-time validated ASCII QR data URLs.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub fn build_purchase_info_json_trusted_qr(
+    pricing_body: Option<&Value>,
+    qr_data_url: &str,
+) -> String {
+    build_purchase_info_json_inner(pricing_body, qr_data_url, true)
+}
+
+fn build_purchase_info_json_inner(
+    pricing_body: Option<&Value>,
+    qr_data_url: &str,
+    safe_ascii: bool,
+) -> String {
     let tiers_val = pricing_body.and_then(|v| v.get("tiers"));
     let server_fallback = pricing_body
         .and_then(|v| v.get("fallback"))
@@ -302,14 +290,14 @@ pub fn build_purchase_info(pricing_body: Option<&Value>, qr_data_url: &str) -> V
     } else {
         "未能实时获取当前优惠价，以上为参考价，请以作者官方报价为准"
     };
-    json!({
+    let mut payload = json!({
         "title": "获取 OSM 官方授权",
         "subtitle": "所有费用均直接归属 OSM 原作者，Meridian 插件不收取任何费用，也不经手任何交易。",
         "badges": ["原作者官方收款码", "支持微信扫码"],
         "tiers": [plus, pro],
         "qr": {
             "title": "微信扫码付款（原作者官方收款码）",
-            "image_data_url": qr_data_url,
+            "image_data_url": if safe_ascii { QR_SENTINEL } else { qr_data_url },
             "caption": "付款时无需备注敏感信息，完成后请保留微信支付交易单号用于兑换。"
         },
         "steps": [
@@ -329,7 +317,29 @@ pub fn build_purchase_info(pricing_body: Option<&Value>, qr_data_url: &str) -> V
             { "label": "OSM 官方文档 (Wiki)", "url": OFFICIAL_WIKI_URL }
         ],
         "fetched_at": fetched_at,
-    })
+    });
+    if !safe_ascii {
+        return payload.to_string();
+    }
+    let shell = payload.to_string();
+    let needle = "\"__MERIDIAN_QR_DATA_URL__\"";
+    if let Some((before, after)) = shell.split_once(needle) {
+        let mut out = String::with_capacity(shell.len() + qr_data_url.len() + 2);
+        out.push_str(before);
+        out.push('"');
+        out.push_str(qr_data_url);
+        out.push('"');
+        out.push_str(after);
+        out
+    } else {
+        payload["qr"]["image_data_url"] = json!(qr_data_url);
+        payload.to_string()
+    }
+}
+
+#[cfg(test)]
+pub fn build_purchase_info(pricing_body: Option<&Value>, qr_data_url: &str) -> Value {
+    serde_json::from_str(&build_purchase_info_json(pricing_body, qr_data_url)).unwrap()
 }
 
 fn detail_text(body: &Value) -> String {
@@ -517,16 +527,36 @@ pub fn parse_auth_entitlement(body: &Value) -> ProEntitlement {
     }
 }
 
-fn truthy(v: Option<&Value>) -> bool {
-    match v {
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
-        Some(Value::String(s)) => matches!(
-            s.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes" | "y" | "on"
-        ),
-        _ => false,
+fn truthy_str(s: &str) -> bool {
+    matches!(
+        s.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "y" | "on"
+    )
+}
+
+fn parse_u64_str(s: &str) -> Option<u64> {
+    let t = s.trim().replace(',', "").to_ascii_uppercase();
+    if t.is_empty() {
+        return None;
     }
+    if let Ok(n) = t.parse::<u64>() {
+        return Some(n);
+    }
+    let split = t
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(t.len());
+    let (num, unit) = t.split_at(split);
+    let n = num.parse::<f64>().ok()?;
+    let mul = match unit.trim() {
+        "" | "B" => 1.0,
+        "KB" | "K" | "KIB" => 1024.0,
+        "MB" | "M" | "MIB" => 1024.0 * 1024.0,
+        "GB" | "G" | "GIB" => 1024.0 * 1024.0 * 1024.0,
+        "TB" | "T" | "TIB" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Some((n * mul) as u64)
 }
 
 fn opt_u64(v: Option<&Value>) -> Option<u64> {
@@ -534,30 +564,7 @@ fn opt_u64(v: Option<&Value>) -> Option<u64> {
         Value::Number(n) => n
             .as_u64()
             .or_else(|| n.as_f64().filter(|f| *f >= 0.0).map(|f| f as u64)),
-        Value::String(s) => {
-            let t = s.trim().replace(',', "").to_ascii_uppercase();
-            if t.is_empty() {
-                return None;
-            }
-            if let Ok(n) = t.parse::<u64>() {
-                return Some(n);
-            }
-            let split = t
-                .find(|c: char| !(c.is_ascii_digit() || c == '.'))
-                .unwrap_or(t.len());
-            let (num, unit) = t.split_at(split);
-            let n = num.parse::<f64>().ok()?;
-            let mul = match unit.trim() {
-                "" | "B" => 1.0,
-                "KB" | "K" | "KIB" => 1024.0,
-                "MB" | "M" | "MIB" => 1024.0 * 1024.0,
-                "GB" | "G" | "GIB" => 1024.0 * 1024.0 * 1024.0,
-                "TB" | "T" | "TIB" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
-                _ => return None,
-            };
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            Some((n * mul) as u64)
-        }
+        Value::String(s) => parse_u64_str(s),
         _ => None,
     }
 }
@@ -593,9 +600,10 @@ fn is_hex_40(s: &str) -> bool {
     s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-pub fn normalize_source_kind(item: &Value) -> String {
-    let raw = text_field(item, &["source_kind", "kind", "item_type", "display_type"])
+fn normalize_kind_str(raw: Option<&str>, group_id_hint: Option<&str>) -> String {
+    let raw = raw
         .unwrap_or_default()
+        .trim()
         .to_ascii_lowercase()
         .replace('-', "_");
     match raw.as_str() {
@@ -609,13 +617,12 @@ pub fn normalize_source_kind(item: &Value) -> String {
         | "tv_pack"
         | "pack" => "logical_season".to_owned(),
         "season_hub" | "season" | "hub" | "ongoing_hub" => {
-            let id = text_field(
-                item,
-                &["group_id", "logical_group_id", "source_id", "source_ref_id"],
-            )
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-            if id.starts_with("svg_") {
+            if group_id_hint
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+                .starts_with("svg_")
+            {
                 "logical_season".to_owned()
             } else {
                 "season_hub".to_owned()
@@ -623,6 +630,15 @@ pub fn normalize_source_kind(item: &Value) -> String {
         }
         other => other.to_owned(),
     }
+}
+
+pub fn normalize_source_kind(item: &Value) -> String {
+    let raw = text_field(item, &["source_kind", "kind", "item_type", "display_type"]);
+    let id = text_field(
+        item,
+        &["group_id", "logical_group_id", "source_id", "source_ref_id"],
+    );
+    normalize_kind_str(raw.as_deref(), id.as_deref())
 }
 
 pub fn source_id_of_kind(item: &Value, kind: &str) -> String {
@@ -672,91 +688,1198 @@ pub fn source_id_of_kind(item: &Value, kind: &str) -> String {
     }
 }
 
-pub fn source_id_of(item: &Value) -> String {
-    source_id_of_kind(item, &normalize_source_kind(item))
-}
+#[derive(Default)]
+struct OptText(Option<String>);
 
-pub fn has_valid_share_channel(row: &Value) -> bool {
-    let channel = row
-        .get("share_channel")
-        .or_else(|| row.get("logical_season_share_channel"))
-        .or_else(|| {
-            row.get("logical_group")
-                .and_then(|g| g.get("share_channel"))
-        });
-    let ch_status = channel
-        .and_then(|c| c.get("status"))
-        .or_else(|| row.get("share_channel_status"))
-        .or_else(|| {
-            row.get("logical_group")
-                .and_then(|g| g.get("share_channel_status"))
-        })
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let mode = text_field(row, &["preferred_transfer_mode", "transfer_mode"])
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    truthy(row.get("share_transfer_available"))
-        || truthy(row.get("has_valid_share_channel"))
-        || truthy(
-            row.get("logical_group")
-                .and_then(|g| g.get("share_transfer_available")),
-        )
-        || truthy(
-            row.get("logical_group")
-                .and_then(|g| g.get("has_valid_share_channel")),
-        )
-        || mode == "share"
-        || ch_status == "valid"
-}
-
-fn resource_rows(payload: &Value) -> Vec<Value> {
-    if let Some(arr) = payload.as_array() {
-        return arr.clone();
+impl OptText {
+    fn as_deref(&self) -> Option<&str> {
+        self.0.as_deref()
     }
-    for key in ["items", "results", "resources", "sources"] {
-        if let Some(arr) = payload.get(key).and_then(Value::as_array) {
-            return arr.clone();
+}
+
+impl<'de> Deserialize<'de> for OptText {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = OptText;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("optional text")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                let t = v.trim();
+                Ok(OptText((!t.is_empty()).then(|| t.to_owned())))
+            }
+            fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+                self.visit_str(&v)
+            }
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(OptText(Some(v.to_string())))
+            }
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(OptText(Some(v.to_string())))
+            }
+            fn visit_f64<E: de::Error>(self, v: f64) -> Result<Self::Value, E> {
+                Ok(OptText(v.is_finite().then(|| v.to_string())))
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptText(None))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptText(None))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptText(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(OptText(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(OptText(None))
+            }
         }
+        d.deserialize_any(V)
     }
-    if let Some(data) = payload.get("data")
-        && data != payload
-    {
-        return resource_rows(data);
-    }
-    Vec::new()
 }
 
-fn version_summary_value(row: &Value, keys: &[&str]) -> Option<String> {
-    let containers = [
-        Some(row.clone()),
-        Some(parse_json_obj(row.get("version_summary"))),
-        Some(parse_json_obj(row.get("summary_json"))),
-        Some(parse_json_obj(row.get("media_signature_json"))),
-        Some(parse_json_obj(row.get("raw_summary_json"))),
-        Some(parse_json_obj(row.get("rapid_meta_json"))),
-    ];
-    for c in containers.into_iter().flatten() {
-        if !c.is_object() {
+#[derive(Default)]
+struct OptU64(Option<u64>);
+
+impl<'de> Deserialize<'de> for OptU64 {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = OptU64;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("optional u64 or size string")
+            }
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(OptU64(Some(v)))
+            }
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(OptU64(u64::try_from(v).ok()))
+            }
+            fn visit_f64<E: de::Error>(self, v: f64) -> Result<Self::Value, E> {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                Ok(OptU64((v.is_finite() && v >= 0.0).then_some(v as u64)))
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(OptU64(parse_u64_str(v)))
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptU64(None))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptU64(None))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptU64(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(OptU64(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(OptU64(None))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct OptI64(Option<i64>);
+
+impl<'de> Deserialize<'de> for OptI64 {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = OptI64;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("optional i64")
+            }
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(OptI64(Some(v)))
+            }
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(OptI64(i64::try_from(v).ok()))
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(OptI64(v.trim().parse::<i64>().ok()))
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptI64(None))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptI64(None))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptI64(None))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(OptI64(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(OptI64(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(OptI64(None))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct FlexBool(bool);
+
+impl<'de> Deserialize<'de> for FlexBool {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = FlexBool;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("lenient bool")
+            }
+            fn visit_bool<E: de::Error>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(FlexBool(v))
+            }
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(FlexBool(v != 0))
+            }
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(FlexBool(v != 0))
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(FlexBool(truthy_str(v)))
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(FlexBool(false))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(FlexBool(false))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(FlexBool(false))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(FlexBool(false))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(FlexBool(false))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+/// Counts top-level entries in a JSON object string with zero heap allocations and no nested serde pass.
+fn count_json_object_keys(s: &str) -> usize {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if i >= bytes.len() || bytes[i] != b'{' {
+        return 0;
+    }
+    i += 1;
+    let mut depth = 1usize;
+    let mut in_str = false;
+    let mut escaped = false;
+    let mut count = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        i += 1;
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
             continue;
         }
-        if let Some(val) = text_field(&c, keys) {
-            return Some(val);
+        match b {
+            b'"' => in_str = true,
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return count;
+                }
+            }
+            b':' if depth == 1 => count += 1,
+            _ => {}
+        }
+    }
+    0
+}
+
+fn write_decimal(buf: &mut [u8], pos: usize, mut val: usize) -> usize {
+    if val == 0 {
+        buf[pos] = b'0';
+        return 1;
+    }
+    let mut tmp = [0u8; 20];
+    let mut len = 0usize;
+    while val > 0 {
+        tmp[len] = b'0' + (val % 10) as u8;
+        val /= 10;
+        len += 1;
+    }
+    for (dst, &src) in buf[pos..pos + len].iter_mut().zip(tmp[..len].iter().rev()) {
+        *dst = src;
+    }
+    len
+}
+
+#[inline]
+fn has_byte(word: u64, byte: u8) -> bool {
+    let x = word ^ u64::from_ne_bytes([byte; 8]);
+    (x.wrapping_sub(0x0101_0101_0101_0101) & !x & 0x8080_8080_8080_8080) != 0
+}
+
+/// Advances `i` over runs of bytes containing neither `b'"'` nor `b'\\'`, 8 bytes at a time.
+#[inline]
+fn skip_plain_str_bytes(bytes: &[u8], i: usize) -> usize {
+    let mut off = 0usize;
+    for chunk in bytes[i..].chunks_exact(8) {
+        let word = u64::from_ne_bytes([
+            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+        ]);
+        if has_byte(word, b'"') || has_byte(word, b'\\') {
+            break;
+        }
+        off += 8;
+    }
+    i + off
+}
+
+fn scan_raw_json_object_len(bytes: &[u8]) -> Option<(usize, usize)> {
+    let mut i = 1usize;
+    let mut depth = 1usize;
+    let mut in_str = false;
+    let mut escaped = false;
+    let mut count = 0usize;
+    while i < bytes.len() {
+        if in_str {
+            if !escaped {
+                i = skip_plain_str_bytes(bytes, i);
+                if i >= bytes.len() {
+                    return None;
+                }
+            }
+            let b = bytes[i];
+            i += 1;
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+            continue;
+        }
+        let b = bytes[i];
+        i += 1;
+        match b {
+            b'"' => in_str = true,
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some((i, count));
+                }
+            }
+            b':' if depth == 1 => count += 1,
+            _ => {}
         }
     }
     None
 }
 
-fn parse_season_number(item: &Value) -> Option<u32> {
-    if let Some(s) = opt_i64(
-        item.get("season_number")
-            .or_else(|| item.get("_shared_pool_season_number")),
-    ) && s >= 0
-    {
-        return u32::try_from(s).ok();
+/// Scans a JSON-encoded string literal starting at `bytes[0] == b'"'`, returning
+/// `(bytes_consumed_including_quotes, top_level_object_key_count)` without unescaping to heap.
+fn scan_escaped_json_object_len(bytes: &[u8]) -> Option<(usize, usize)> {
+    let len = bytes.len();
+    let mut i = 1usize;
+
+    // 1) Skip leading whitespace; bail fast if first logical byte is not `{`.
+    let first = loop {
+        if i >= len {
+            return None;
+        }
+        let b = bytes[i];
+        i += 1;
+        if b == b'"' {
+            return Some((i, 0));
+        }
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        if b == b'\\' {
+            if i >= len {
+                return None;
+            }
+            let esc = bytes[i];
+            i += 1;
+            if matches!(esc, b'n' | b'r' | b't') {
+                continue;
+            }
+            if esc == b'u' {
+                if i + 4 > len {
+                    return None;
+                }
+                i += 4;
+                break b'x';
+            }
+            break match esc {
+                b'"' => b'"',
+                b'\\' => b'\\',
+                _ => b'x',
+            };
+        }
+        break b;
+    };
+
+    if first != b'{' {
+        while i < len {
+            i = skip_plain_str_bytes(bytes, i);
+            if i >= len {
+                return None;
+            }
+            let b = bytes[i];
+            i += 1;
+            if b == b'"' {
+                return Some((i, 0));
+            }
+            if b == b'\\' {
+                if i >= len {
+                    return None;
+                }
+                i += 1;
+            }
+        }
+        return None;
     }
-    let text = text_field(item, &["title", "name"]).unwrap_or_default();
+
+    // 2) Scan top-level object key colons directly over escaped bytes.
+    let mut depth = 1usize;
+    let mut inner_in_str = false;
+    let mut inner_escaped = false;
+    let mut count = 0usize;
+    while i < len {
+        if inner_in_str {
+            if !inner_escaped {
+                i = skip_plain_str_bytes(bytes, i);
+                if i >= len {
+                    return None;
+                }
+            }
+            let b = bytes[i];
+            i += 1;
+            if b == b'"' {
+                // Unescaped quote closes the outer string prematurely.
+                return Some((i, 0));
+            }
+            if b != b'\\' {
+                if inner_escaped {
+                    inner_escaped = false;
+                }
+                continue;
+            }
+            if i >= len {
+                return None;
+            }
+            let esc = bytes[i];
+            i += 1;
+            if inner_escaped {
+                inner_escaped = false;
+            } else if esc == b'\\' {
+                inner_escaped = true;
+            } else if esc == b'"' {
+                inner_in_str = false;
+            }
+            continue;
+        }
+        let b = bytes[i];
+        i += 1;
+        if b == b'"' {
+            return Some((i, 0));
+        }
+        let logical = if b == b'\\' {
+            if i >= len {
+                return None;
+            }
+            let esc = bytes[i];
+            i += 1;
+            match esc {
+                b'"' => b'"',
+                b'\\' => b'\\',
+                b'u' => {
+                    if i + 4 > len {
+                        return None;
+                    }
+                    i += 4;
+                    b'x'
+                }
+                _ => b'x',
+            }
+        } else {
+            b
+        };
+        match logical {
+            b'"' => inner_in_str = true,
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    // 3) Confirm only whitespace remains before the closing outer quote.
+                    let mut valid = true;
+                    while i < len {
+                        let t = bytes[i];
+                        i += 1;
+                        if t == b'"' {
+                            return Some((i, if valid { count } else { 0 }));
+                        }
+                        if t.is_ascii_whitespace() {
+                            continue;
+                        }
+                        if t == b'\\' {
+                            if i >= len {
+                                return None;
+                            }
+                            let esc = bytes[i];
+                            i += 1;
+                            if !matches!(esc, b'n' | b'r' | b't') {
+                                valid = false;
+                            }
+                        } else {
+                            valid = false;
+                        }
+                    }
+                    return None;
+                }
+            }
+            b':' if depth == 1 => count += 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Rewrites every `"best_asset_map"` object or JSON-encoded object string in place to its
+/// top-level key count integer so `serde_json` never unescapes or skips multi-KB episode maps.
+fn compact_best_asset_map_in_place(buf: &mut Vec<u8>) {
+    const KEY: &[u8] = b"\"best_asset_map\"";
+    let len = buf.len();
+    let mut r = 0usize;
+    let mut w = 0usize;
+    let mut in_str = false;
+    let mut escaped = false;
+    let mut last_non_ws = 0u8;
+    while r < len {
+        if in_str {
+            if !escaped {
+                let next = skip_plain_str_bytes(buf, r);
+                if next > r {
+                    if w != r {
+                        buf.copy_within(r..next, w);
+                    }
+                    w += next - r;
+                    r = next;
+                    if r >= len {
+                        break;
+                    }
+                }
+            }
+            let b = buf[r];
+            if w != r {
+                buf[w] = b;
+            }
+            r += 1;
+            w += 1;
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_str = false;
+                last_non_ws = b'"';
+            }
+            continue;
+        }
+        let b = buf[r];
+        if b == b'"' && matches!(last_non_ws, b'{' | b',') && buf[r..].starts_with(KEY) {
+            let mut p = r + KEY.len();
+            while p < len && buf[p].is_ascii_whitespace() {
+                p += 1;
+            }
+            if p < len && buf[p] == b':' {
+                p += 1;
+                while p < len && buf[p].is_ascii_whitespace() {
+                    p += 1;
+                }
+                if p < len {
+                    let replacement = match buf[p] {
+                        b'"' => scan_escaped_json_object_len(&buf[p..]),
+                        b'{' => scan_raw_json_object_len(&buf[p..]),
+                        b'0'..=b'9' | b'-' => {
+                            let mut q = p;
+                            while q < len
+                                && matches!(buf[q], b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E')
+                            {
+                                q += 1;
+                            }
+                            Some((q - p, 0))
+                        }
+                        _ => None,
+                    };
+                    if let Some((used, count)) = replacement {
+                        let prefix_len = p - r;
+                        if w != r {
+                            buf.copy_within(r..p, w);
+                        }
+                        w += prefix_len;
+                        w += write_decimal(buf, w, count);
+                        r = p + used;
+                        last_non_ws = b'0';
+                        continue;
+                    }
+                }
+            }
+        }
+        if w != r {
+            buf[w] = b;
+        }
+        r += 1;
+        w += 1;
+        if b == b'"' {
+            in_str = true;
+            last_non_ws = b'"';
+        } else if !b.is_ascii_whitespace() {
+            last_non_ws = b;
+        }
+    }
+    buf.truncate(w);
+}
+
+/// Counts entries in a JSON object (or JSON-encoded object string) with zero heap allocations.
+#[derive(Default)]
+struct MapLen(usize);
+
+impl<'de> Deserialize<'de> for MapLen {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = MapLen;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("map, integer count, or JSON-encoded map string")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut count = 0usize;
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {
+                    count += 1;
+                }
+                Ok(MapLen(count))
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(MapLen(count_json_object_keys(v)))
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MapLen(0))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MapLen(0))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(MapLen(0))
+            }
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(MapLen(usize::try_from(v).unwrap_or(0)))
+            }
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(MapLen(usize::try_from(v).unwrap_or(0)))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(MapLen(0))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(MapLen(0))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct LenientTags(Vec<String>);
+
+impl<'de> Deserialize<'de> for LenientTags {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = LenientTags;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("optional tag string array")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut out = Vec::new();
+                while let Some(item) = seq.next_element::<OptText>()? {
+                    if let Some(s) = item.0 {
+                        out.push(s);
+                    }
+                }
+                Ok(LenientTags(out))
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(LenientTags(Vec::new()))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(LenientTags(Vec::new()))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(LenientTags(Vec::new()))
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(LenientTags(Vec::new()))
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(LenientTags(Vec::new()))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(LenientTags(Vec::new()))
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(LenientTags(Vec::new()))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(LenientTags(Vec::new()))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SummarySpecs {
+    resolution: OptText,
+    resolution_display: OptText,
+    video_resolution: OptText,
+    effect: OptText,
+    effect_key: OptText,
+    effect_display: OptText,
+    hdr_effect: OptText,
+    dynamic_range: OptText,
+    video_codec: OptText,
+    codec: OptText,
+    codec_display: OptText,
+    size: OptU64,
+    file_size: OptU64,
+    size_bytes: OptU64,
+    total_size: OptU64,
+}
+
+impl SummarySpecs {
+    fn resolution(&self) -> Option<&str> {
+        self.resolution
+            .as_deref()
+            .or(self.resolution_display.as_deref())
+            .or(self.video_resolution.as_deref())
+    }
+    fn effect(&self) -> Option<&str> {
+        self.effect
+            .as_deref()
+            .or(self.effect_key.as_deref())
+            .or(self.effect_display.as_deref())
+            .or(self.hdr_effect.as_deref())
+            .or(self.dynamic_range.as_deref())
+    }
+    fn codec(&self) -> Option<&str> {
+        self.video_codec
+            .as_deref()
+            .or(self.codec.as_deref())
+            .or(self.codec_display.as_deref())
+    }
+    fn size(&self) -> Option<u64> {
+        self.size
+            .0
+            .or(self.file_size.0)
+            .or(self.size_bytes.0)
+            .or(self.total_size.0)
+            .filter(|&s| s > 0)
+    }
+}
+
+#[derive(Default)]
+struct OptSpecs(Option<SummarySpecs>);
+
+impl<'de> Deserialize<'de> for OptSpecs {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = OptSpecs;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("specs object or JSON-encoded string")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                SummarySpecs::deserialize(de::value::MapAccessDeserializer::new(map))
+                    .map(|s| OptSpecs(Some(s)))
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(OptSpecs(serde_json::from_str::<SummarySpecs>(v).ok()))
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptSpecs(None))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptSpecs(None))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptSpecs(None))
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(OptSpecs(None))
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(OptSpecs(None))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(OptSpecs(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(OptSpecs(None))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawShareChannel {
+    status: OptText,
+    share_code: OptText,
+    receive_code: OptText,
+    channel_id: OptText,
+}
+
+#[derive(Default)]
+struct OptShareChannel(Option<RawShareChannel>);
+
+impl<'de> Deserialize<'de> for OptShareChannel {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = OptShareChannel;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("optional share channel")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                RawShareChannel::deserialize(de::value::MapAccessDeserializer::new(map))
+                    .map(|c| OptShareChannel(Some(c)))
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptShareChannel(None))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptShareChannel(None))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptShareChannel(None))
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(OptShareChannel(None))
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(OptShareChannel(None))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(OptShareChannel(None))
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(OptShareChannel(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(OptShareChannel(None))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawLogicalGroup {
+    logical_group_id: OptText,
+    content_version_key: OptText,
+    share_transfer_available: FlexBool,
+    has_valid_share_channel: FlexBool,
+    share_channel_status: OptText,
+    share_channel: OptShareChannel,
+    best_asset_map: MapLen,
+}
+
+#[derive(Default)]
+struct OptLogicalGroup(Option<RawLogicalGroup>);
+
+impl<'de> Deserialize<'de> for OptLogicalGroup {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = OptLogicalGroup;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("optional logical group")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                RawLogicalGroup::deserialize(de::value::MapAccessDeserializer::new(map))
+                    .map(|g| OptLogicalGroup(Some(g)))
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptLogicalGroup(None))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptLogicalGroup(None))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptLogicalGroup(None))
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(OptLogicalGroup(None))
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(OptLogicalGroup(None))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(OptLogicalGroup(None))
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(OptLogicalGroup(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(OptLogicalGroup(None))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawSearchRow {
+    is_mine: FlexBool,
+    source_kind: OptText,
+    kind: OptText,
+    item_type: OptText,
+    display_type: OptText,
+    source_id: OptText,
+    source_ref_id: OptText,
+    episode_source_id: OptText,
+    asset_id: OptText,
+    id: OptText,
+    hub_id: OptText,
+    logical_group_id: OptText,
+    group_id: OptText,
+    content_version_key: OptText,
+    title: OptText,
+    name: OptText,
+    display_title: OptText,
+    file_name: OptText,
+    tmdb_id: OptText,
+    release_year: OptText,
+    year: OptText,
+    season_number: OptI64,
+    #[serde(rename = "_shared_pool_season_number")]
+    shared_pool_season_number: OptI64,
+    episode_number: OptI64,
+    resolution: OptText,
+    resolution_display: OptText,
+    video_resolution: OptText,
+    effect: OptText,
+    effect_key: OptText,
+    effect_display: OptText,
+    hdr_effect: OptText,
+    dynamic_range: OptText,
+    video_codec: OptText,
+    codec: OptText,
+    codec_display: OptText,
+    has_mandarin_audio: FlexBool,
+    has_chinese_subtitle: FlexBool,
+    has_special_effect_subtitle: FlexBool,
+    has_bilingual_subtitle: FlexBool,
+    tag_labels: LenientTags,
+    progress_text: OptText,
+    progress_current: OptU64,
+    episode_available: OptU64,
+    progress_total: OptU64,
+    episode_total: OptU64,
+    file_count: OptU64,
+    season_resource_status: OptText,
+    season_status: OptText,
+    is_completed_certified: FlexBool,
+    size: OptU64,
+    total_size: OptU64,
+    file_size: OptU64,
+    size_bytes: OptU64,
+    credit_cost: OptU64,
+    sha1: OptText,
+    file_sha1: OptText,
+    preid: OptText,
+    pre_sha1: OptText,
+    share_transfer_available: FlexBool,
+    has_valid_share_channel: FlexBool,
+    preferred_transfer_mode: OptText,
+    transfer_mode: OptText,
+    share_channel_status: OptText,
+    share_channel: OptShareChannel,
+    logical_season_share_channel: OptShareChannel,
+    logical_group: OptLogicalGroup,
+    best_asset_map: MapLen,
+    version_summary: OptSpecs,
+    summary_json: OptSpecs,
+    media_signature_json: OptSpecs,
+    raw_summary_json: OptSpecs,
+    rapid_meta_json: OptSpecs,
+    versions: Vec<RawSearchRow>,
+}
+
+impl RawSearchRow {
+    fn channel(&self) -> Option<&RawShareChannel> {
+        self.share_channel
+            .0
+            .as_ref()
+            .or(self.logical_season_share_channel.0.as_ref())
+            .or_else(|| self.logical_group.0.as_ref()?.share_channel.0.as_ref())
+    }
+
+    fn has_valid_share(&self) -> bool {
+        let ch_status = self
+            .channel()
+            .and_then(|c| c.status.as_deref())
+            .or(self.share_channel_status.as_deref())
+            .or_else(|| {
+                self.logical_group
+                    .0
+                    .as_ref()?
+                    .share_channel_status
+                    .as_deref()
+            })
+            .unwrap_or_default();
+        let mode = self
+            .preferred_transfer_mode
+            .as_deref()
+            .or(self.transfer_mode.as_deref())
+            .unwrap_or_default();
+        let lg = self.logical_group.0.as_ref();
+        self.share_transfer_available.0
+            || self.has_valid_share_channel.0
+            || lg.is_some_and(|g| g.share_transfer_available.0 || g.has_valid_share_channel.0)
+            || mode.eq_ignore_ascii_case("share")
+            || ch_status.eq_ignore_ascii_case("valid")
+    }
+
+    fn source_kind(&self) -> String {
+        let raw = self
+            .source_kind
+            .as_deref()
+            .or(self.kind.as_deref())
+            .or(self.item_type.as_deref())
+            .or(self.display_type.as_deref());
+        let id = self
+            .group_id
+            .as_deref()
+            .or(self.logical_group_id.as_deref())
+            .or(self.source_id.as_deref())
+            .or(self.source_ref_id.as_deref());
+        normalize_kind_str(raw, id)
+    }
+
+    fn source_id_for<'a>(&'a self, kind: &str) -> &'a str {
+        match kind {
+            "logical_season" => self
+                .logical_group_id
+                .as_deref()
+                .filter(|s| s.to_ascii_lowercase().starts_with("svg_"))
+                .or_else(|| {
+                    self.group_id
+                        .as_deref()
+                        .filter(|s| s.to_ascii_lowercase().starts_with("svg_"))
+                })
+                .or(self.source_id.as_deref())
+                .or(self.source_ref_id.as_deref())
+                .or(self.logical_group_id.as_deref())
+                .or(self.group_id.as_deref())
+                .or(self.id.as_deref())
+                .or(self.hub_id.as_deref())
+                .unwrap_or_default(),
+            "logical_episode" => self
+                .asset_id
+                .as_deref()
+                .or(self.source_id.as_deref())
+                .or(self.source_ref_id.as_deref())
+                .or(self.episode_source_id.as_deref())
+                .or(self.id.as_deref())
+                .unwrap_or_default(),
+            _ => self
+                .source_id
+                .as_deref()
+                .or(self.source_ref_id.as_deref())
+                .or(self.episode_source_id.as_deref())
+                .or(self.asset_id.as_deref())
+                .or(self.id.as_deref())
+                .or(self.hub_id.as_deref())
+                .unwrap_or_default(),
+        }
+    }
+
+    fn version_key(&self, idx: usize) -> String {
+        if let Some(v) = self
+            .logical_group_id
+            .as_deref()
+            .or_else(|| self.logical_group.0.as_ref()?.logical_group_id.as_deref())
+        {
+            return format!("lg:{v}");
+        }
+        if let Some(v) = self.content_version_key.as_deref().or_else(|| {
+            self.logical_group
+                .0
+                .as_ref()?
+                .content_version_key
+                .as_deref()
+        }) {
+            return format!("cv:{v}");
+        }
+        if let Some(v) = self.sha1.as_deref().or(self.file_sha1.as_deref()) {
+            return format!("sha1:{}", v.to_ascii_uppercase());
+        }
+        let kind = self.source_kind();
+        let id = self.source_id_for(&kind);
+        if !id.is_empty() {
+            return format!("id:{id}");
+        }
+        format!("row:{idx}")
+    }
+
+    fn spec_containers(&self) -> [Option<&SummarySpecs>; 5] {
+        [
+            self.version_summary.0.as_ref(),
+            self.summary_json.0.as_ref(),
+            self.media_signature_json.0.as_ref(),
+            self.raw_summary_json.0.as_ref(),
+            self.rapid_meta_json.0.as_ref(),
+        ]
+    }
+
+    fn resolution(&self) -> Option<&str> {
+        self.resolution
+            .as_deref()
+            .or(self.resolution_display.as_deref())
+            .or(self.video_resolution.as_deref())
+            .or_else(|| {
+                self.spec_containers()
+                    .into_iter()
+                    .flatten()
+                    .find_map(SummarySpecs::resolution)
+            })
+    }
+
+    fn effect(&self) -> Option<&str> {
+        self.effect
+            .as_deref()
+            .or(self.effect_key.as_deref())
+            .or(self.effect_display.as_deref())
+            .or(self.hdr_effect.as_deref())
+            .or(self.dynamic_range.as_deref())
+            .or_else(|| {
+                self.spec_containers()
+                    .into_iter()
+                    .flatten()
+                    .find_map(SummarySpecs::effect)
+            })
+    }
+
+    fn codec(&self) -> Option<&str> {
+        self.video_codec
+            .as_deref()
+            .or(self.codec.as_deref())
+            .or(self.codec_display.as_deref())
+            .or_else(|| {
+                self.spec_containers()
+                    .into_iter()
+                    .flatten()
+                    .find_map(SummarySpecs::codec)
+            })
+    }
+
+    fn file_count(&self) -> usize {
+        if let Some(n) = self
+            .file_count
+            .0
+            .or(self.progress_current.0)
+            .or(self.episode_available.0)
+            && n > 0
+        {
+            return usize::try_from(n).unwrap_or(1);
+        }
+        if self.best_asset_map.0 > 0 {
+            return self.best_asset_map.0;
+        }
+        if let Some(lg) = self.logical_group.0.as_ref()
+            && lg.best_asset_map.0 > 0
+        {
+            return lg.best_asset_map.0;
+        }
+        1
+    }
+
+    fn subtitle_summary(&self) -> Option<String> {
+        let mut tags = Vec::new();
+        if self.has_mandarin_audio.0 {
+            tags.push("国语");
+        }
+        if self.has_chinese_subtitle.0 {
+            tags.push("中字");
+        }
+        if self.has_special_effect_subtitle.0 {
+            tags.push("特效字幕");
+        }
+        if self.has_bilingual_subtitle.0 {
+            tags.push("双语");
+        }
+        for l in &self.tag_labels.0 {
+            let t = l.trim();
+            if matches!(t, "国语" | "中字" | "特效" | "特效字幕") && !tags.contains(&t) {
+                tags.push(t);
+            }
+        }
+        (!tags.is_empty()).then(|| tags.join(" "))
+    }
+
+    fn season_number(&self) -> Option<u32> {
+        if let Some(s) = self.season_number.0.or(self.shared_pool_season_number.0)
+            && s >= 0
+        {
+            return u32::try_from(s).ok();
+        }
+        None
+    }
+}
+
+fn parse_season_from_title(text: &str) -> Option<u32> {
     let lower = text.to_ascii_lowercase();
     for (idx, _) in lower.match_indices('s') {
         let before_ok = idx == 0 || !lower.as_bytes()[idx - 1].is_ascii_alphanumeric();
@@ -774,229 +1897,221 @@ fn parse_season_number(item: &Value) -> Option<u32> {
     None
 }
 
-fn file_count_of(item: &Value) -> usize {
-    if let Some(n) = opt_u64(
-        item.get("file_count")
-            .or_else(|| item.get("progress_current"))
-            .or_else(|| item.get("episode_available")),
-    ) && n > 0
-    {
-        return usize::try_from(n).unwrap_or(1);
-    }
-    let bam = parse_json_obj(item.get("best_asset_map"));
-    if let Some(map) = bam.as_object()
-        && !map.is_empty()
-    {
-        return map.len();
-    }
-    let lg_bam = parse_json_obj(
-        item.get("logical_group")
-            .and_then(|g| g.get("best_asset_map")),
-    );
-    if let Some(map) = lg_bam.as_object()
-        && !map.is_empty()
-    {
-        return map.len();
-    }
-    1
-}
+#[derive(Default)]
+struct CloudSearchEnvelope(Vec<RawSearchRow>);
 
-fn subtitle_summary(row: &Value) -> Option<String> {
-    let mut tags = Vec::new();
-    if truthy(row.get("has_mandarin_audio")) {
-        tags.push("国语");
-    }
-    if truthy(row.get("has_chinese_subtitle")) {
-        tags.push("中字");
-    }
-    if truthy(row.get("has_special_effect_subtitle")) {
-        tags.push("特效字幕");
-    }
-    if truthy(row.get("has_bilingual_subtitle")) {
-        tags.push("双语");
-    }
-    let raw_labels = row.get("tag_labels").and_then(Value::as_array);
-    if let Some(labels) = raw_labels {
-        for l in labels.iter().filter_map(Value::as_str) {
-            match l.trim() {
-                "国语" | "中字" | "特效" | "特效字幕" if !tags.contains(&l.trim()) => {
-                    tags.push(l.trim());
+impl<'de> Deserialize<'de> for CloudSearchEnvelope {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = CloudSearchEnvelope;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("cloud-search array or envelope object")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut rows = Vec::new();
+                while let Some(row) = seq.next_element::<RawSearchRow>()? {
+                    rows.push(row);
                 }
-                _ => {}
+                Ok(CloudSearchEnvelope(rows))
             }
-        }
-    }
-    (!tags.is_empty()).then(|| tags.join(" "))
-}
-
-fn version_key(item: &Value, idx: usize) -> String {
-    if let Some(v) = text_field(item, &["logical_group_id"]).or_else(|| {
-        item.get("logical_group")
-            .and_then(|g| text_field(g, &["logical_group_id"]))
-    }) {
-        return format!("lg:{v}");
-    }
-    if let Some(v) = text_field(item, &["content_version_key"]).or_else(|| {
-        item.get("logical_group")
-            .and_then(|g| text_field(g, &["content_version_key"]))
-    }) {
-        return format!("cv:{v}");
-    }
-    if let Some(v) = text_field(item, &["sha1", "file_sha1"]) {
-        return format!("sha1:{}", v.to_ascii_uppercase());
-    }
-    let id = source_id_of(item);
-    if !id.is_empty() {
-        return format!("id:{id}");
-    }
-    format!("row:{idx}")
-}
-
-fn flatten_versions(payload: &Value) -> Vec<Value> {
-    let mut out = Vec::new();
-    for parent in resource_rows(payload) {
-        let Some(versions) = parent
-            .get("versions")
-            .and_then(Value::as_array)
-            .filter(|v| !v.is_empty())
-        else {
-            out.push(parent);
-            continue;
-        };
-        let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
-        for (idx, ver) in versions.iter().enumerate() {
-            if !ver.is_object() {
-                continue;
-            }
-            let mut item = ver.clone();
-            if let Some(obj) = item.as_object_mut() {
-                for key in [
-                    "title",
-                    "name",
-                    "tmdb_id",
-                    "season_number",
-                    "pan_type",
-                    "release_year",
-                    "year",
-                    "poster_path",
-                ] {
-                    let missing = obj
-                        .get(key)
-                        .is_none_or(|v| v.is_null() || v.as_str() == Some(""));
-                    if missing && let Some(pv) = parent.get(key) {
-                        obj.insert(key.to_owned(), pv.clone());
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut rows: Option<Vec<RawSearchRow>> = None;
+                let mut nested: Option<Vec<RawSearchRow>> = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "items" | "results" | "resources" | "sources" if rows.is_none() => {
+                            rows = Some(map.next_value()?);
+                        }
+                        "data" if nested.is_none() => {
+                            nested = Some(map.next_value::<CloudSearchEnvelope>()?.0);
+                        }
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
                     }
                 }
-                obj.remove("versions");
+                Ok(CloudSearchEnvelope(rows.or(nested).unwrap_or_default()))
             }
-            let key = version_key(&item, idx);
-            if let Some((_, list)) = groups.iter_mut().find(|(k, _)| k == &key) {
-                list.push(item);
-            } else {
-                groups.push((key, vec![item]));
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(CloudSearchEnvelope(Vec::new()))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(CloudSearchEnvelope(Vec::new()))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(CloudSearchEnvelope(Vec::new()))
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(CloudSearchEnvelope(Vec::new()))
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(CloudSearchEnvelope(Vec::new()))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(CloudSearchEnvelope(Vec::new()))
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(CloudSearchEnvelope(Vec::new()))
             }
         }
-        for (_, mut items) in groups {
-            items.sort_by_key(|it| !has_valid_share_channel(it));
-            if let Some(first) = items.into_iter().next() {
-                out.push(first);
-            }
-        }
+        d.deserialize_any(V)
     }
-    out
 }
 
-pub fn parse_cloud_search(
-    payload: &Value,
+#[derive(Serialize)]
+struct OsmSourcePayload<'a> {
+    source_kind: &'a str,
+    source_id: &'a str,
+    hub_id: Option<&'a str>,
+    tmdb_id: Option<&'a str>,
+    item_type: Option<&'a str>,
+    season_number: Option<u32>,
+    episode_number: Option<u32>,
+    title: &'a str,
+    release_year: Option<&'a str>,
+    sha1: Option<String>,
+    size: Option<u64>,
+    file_name: Option<&'a str>,
+    preid: Option<&'a str>,
+    content_version_key: Option<&'a str>,
+    share_code: Option<&'a str>,
+    receive_code: Option<&'a str>,
+    share_channel_id: Option<&'a str>,
+    share_valid: bool,
+}
+
+#[derive(Serialize)]
+struct CandidateExtra<'a> {
+    pan: &'static str,
+    delivery: &'static str,
+    unlock_points: u64,
+    file_count: u64,
+    expandable: bool,
+    osm_source: OsmSourcePayload<'a>,
+}
+
+/// Parses `/api/v1/sources/cloud-search` directly from an owned byte buffer, compacting
+/// `best_asset_map` in place before `serde_json` runs so large episode maps cost minimal fuel.
+pub fn parse_cloud_search_bytes(
+    mut raw: Vec<u8>,
     requested_season: Option<u32>,
     prefer_share_channel: bool,
     include_episodes: bool,
 ) -> Vec<Candidate> {
-    let mut out = Vec::new();
-    for item in flatten_versions(payload) {
-        if truthy(item.get("is_mine")) {
+    compact_best_asset_map_in_place(&mut raw);
+    let Ok(env) = serde_json::from_slice::<CloudSearchEnvelope>(&raw) else {
+        return Vec::new();
+    };
+    let mut flattened: Vec<(&RawSearchRow, Option<&RawSearchRow>)> = Vec::new();
+    for parent in &env.0 {
+        if parent.versions.is_empty() {
+            flattened.push((parent, None));
             continue;
         }
-        let source_kind = normalize_source_kind(&item);
-        let source_id = source_id_of_kind(&item, &source_kind);
+        let mut by_key: HashMap<String, usize> = HashMap::new();
+        let mut picked: Vec<&RawSearchRow> = Vec::new();
+        for (idx, ver) in parent.versions.iter().enumerate() {
+            let key = ver.version_key(idx);
+            if let Some(&slot) = by_key.get(&key) {
+                if !picked[slot].has_valid_share() && ver.has_valid_share() {
+                    picked[slot] = ver;
+                }
+            } else {
+                by_key.insert(key, picked.len());
+                picked.push(ver);
+            }
+        }
+        for ver in picked {
+            flattened.push((ver, Some(parent)));
+        }
+    }
+
+    let mut out = Vec::with_capacity(flattened.len());
+    for (item, parent) in flattened {
+        if item.is_mine.0 {
+            continue;
+        }
+        let source_kind = item.source_kind();
+        let source_id = item.source_id_for(&source_kind);
         if source_id.is_empty() {
             continue;
         }
         if !include_episodes && matches!(source_kind.as_str(), "episode" | "logical_episode") {
             continue;
         }
-        let season = parse_season_number(&item);
+        let base_title = item
+            .title
+            .as_deref()
+            .or(item.name.as_deref())
+            .or(item.display_title.as_deref())
+            .or(item.file_name.as_deref())
+            .or_else(|| parent.and_then(|p| p.title.as_deref().or(p.name.as_deref())));
+        let title_fallback;
+        let base_title = match base_title {
+            Some(t) => t,
+            None => {
+                title_fallback = format!("共享资源 {source_id}");
+                &title_fallback
+            }
+        };
+        let season = item
+            .season_number()
+            .or_else(|| parent.and_then(RawSearchRow::season_number))
+            .or_else(|| parse_season_from_title(base_title));
         if let Some(want_season) = requested_season
             && let Some(got_season) = season
             && got_season != want_season
         {
             continue;
         }
-        let resolution = version_summary_value(
-            &item,
-            &["resolution", "resolution_display", "video_resolution"],
-        );
-        let effect = version_summary_value(
-            &item,
-            &[
-                "effect",
-                "effect_key",
-                "effect_display",
-                "hdr_effect",
-                "dynamic_range",
-            ],
-        );
-        let codec = version_summary_value(&item, &["video_codec", "codec", "codec_display"]);
-        let subtitle_tag = subtitle_summary(&item);
-        let base_title = text_field(&item, &["title", "name", "display_title", "file_name"])
-            .unwrap_or_else(|| format!("共享资源 {source_id}"));
-        let year = text_field(&item, &["release_year", "year"]);
-        let ep_num = opt_i64(item.get("episode_number")).and_then(|e| u32::try_from(e).ok());
+        let resolution = item.resolution();
+        let effect = item.effect();
+        let codec = item.codec();
+        let subtitle_tag = item.subtitle_summary();
+        let year = item
+            .release_year
+            .as_deref()
+            .or(item.year.as_deref())
+            .or_else(|| parent.and_then(|p| p.release_year.as_deref().or(p.year.as_deref())));
+        let ep_num = item
+            .episode_number
+            .0
+            .filter(|&e| e >= 0)
+            .and_then(|e| u32::try_from(e).ok());
 
-        let mut parts = vec![base_title.clone()];
+        let mut parts = vec![base_title.to_owned()];
         if source_kind == "movie"
-            && let Some(y) = year.as_deref()
+            && let Some(y) = year
             && !base_title.contains(y)
         {
             parts.push(y.to_owned());
         }
         if let Some(s) = season {
-            if let Some(e) = ep_num {
-                let tag = format!("S{s:02}E{e:02}");
-                if !base_title.to_ascii_uppercase().contains(&tag) {
-                    parts.push(tag);
-                }
-            } else {
-                let tag = format!("S{s:02}");
-                if !base_title.to_ascii_uppercase().contains(&tag) {
-                    parts.push(tag);
-                }
+            let tag = match ep_num {
+                Some(e) => format!("S{s:02}E{e:02}"),
+                None => format!("S{s:02}"),
+            };
+            if !base_title.to_ascii_uppercase().contains(&tag) {
+                parts.push(tag);
             }
         }
-        for spec in [resolution.as_deref(), effect.as_deref(), codec.as_deref()] {
-            if let Some(s) = spec
-                && !s.is_empty()
-                && s != "-"
-                && !s.eq_ignore_ascii_case("unknown")
+        for spec in [resolution, effect, codec].into_iter().flatten() {
+            if !spec.is_empty()
+                && spec != "-"
+                && !spec.eq_ignore_ascii_case("unknown")
                 && !base_title
                     .to_ascii_lowercase()
-                    .contains(&s.to_ascii_lowercase())
+                    .contains(&spec.to_ascii_lowercase())
             {
-                parts.push(s.to_owned());
+                parts.push(spec.to_owned());
             }
         }
-        let progress_text = text_field(&item, &["progress_text"]);
-        if let Some(pt) = progress_text {
+        if let Some(pt) = item.progress_text.as_deref() {
             parts.push(format!("{pt}集"));
         } else if matches!(source_kind.as_str(), "logical_season" | "season_hub") {
-            let cur = opt_u64(
-                item.get("progress_current")
-                    .or_else(|| item.get("episode_available")),
-            );
-            let tot = opt_u64(
-                item.get("progress_total")
-                    .or_else(|| item.get("episode_total")),
-            );
+            let cur = item.progress_current.0.or(item.episode_available.0);
+            let tot = item.progress_total.0.or(item.episode_total.0);
             if let (Some(c), Some(t)) = (cur, tot)
                 && t > 0
             {
@@ -1004,11 +2119,11 @@ pub fn parse_cloud_search(
             }
         }
         let is_consistent = item
-            .get("season_resource_status")
-            .or_else(|| item.get("season_status"))
-            .and_then(Value::as_str)
+            .season_resource_status
+            .as_deref()
+            .or(item.season_status.as_deref())
             .is_some_and(|s| s.eq_ignore_ascii_case("consistent"))
-            || truthy(item.get("is_completed_certified"));
+            || item.is_completed_certified.0;
         if is_consistent {
             parts.push("一致版".to_owned());
         }
@@ -1016,77 +2131,92 @@ pub fn parse_cloud_search(
             parts.push(st.to_owned());
         }
 
-        let size_bytes = opt_u64(
-            item.get("size")
-                .or_else(|| item.get("total_size"))
-                .or_else(|| item.get("file_size"))
-                .or_else(|| item.get("size_bytes")),
-        );
-        let share_valid = has_valid_share_channel(&item);
+        let size_bytes = item
+            .size
+            .0
+            .or(item.total_size.0)
+            .or(item.file_size.0)
+            .or(item.size_bytes.0);
+        let share_valid = item.has_valid_share();
         let delivery = if prefer_share_channel && share_valid {
             "p115_share"
         } else {
             "p115_rapid"
         };
-        let files_est = file_count_of(&item).max(1) as u64;
+        let files_est = item.file_count().max(1) as u64;
         let unlock_points = if delivery == "p115_share" {
             0
         } else {
-            opt_u64(item.get("credit_cost")).unwrap_or(files_est)
+            item.credit_cost.0.unwrap_or(files_est)
         };
-        let channel = item
-            .get("share_channel")
-            .or_else(|| item.get("logical_season_share_channel"))
-            .or_else(|| {
-                item.get("logical_group")
-                    .and_then(|g| g.get("share_channel"))
-            });
-        let share_code = channel.and_then(|c| text_field(c, &["share_code"]));
-        let receive_code = channel.and_then(|c| text_field(c, &["receive_code"]));
-        let share_channel_id = channel.and_then(|c| text_field(c, &["channel_id"]));
-
-        let osm_source = json!({
-            "source_kind": source_kind,
-            "source_id": source_id,
-            "hub_id": text_field(&item, &["hub_id"]),
-            "tmdb_id": text_field(&item, &["tmdb_id"]),
-            "item_type": text_field(&item, &["item_type", "display_type"]),
-            "season_number": season,
-            "episode_number": ep_num,
-            "title": base_title,
-            "release_year": year,
-            "sha1": text_field(&item, &["sha1", "file_sha1"]).map(|s| s.to_ascii_uppercase()),
-            "size": size_bytes,
-            "file_name": text_field(&item, &["file_name", "name"]),
-            "preid": text_field(&item, &["preid", "pre_sha1"]),
-            "content_version_key": text_field(&item, &["content_version_key"])
-                .or_else(|| item.get("logical_group").and_then(|g| text_field(g, &["content_version_key"]))),
-            "share_code": share_code,
-            "receive_code": receive_code,
-            "share_channel_id": share_channel_id,
-            "share_valid": share_valid,
-        });
-
-        let expandable = source_kind == "logical_season" || files_est > 1;
-        let extra = json!({
-            "pan": "115",
-            "delivery": delivery,
-            "unlock_points": unlock_points,
-            "file_count": files_est,
-            "expandable": expandable,
-            "osm_source": osm_source,
-        });
+        let ch = item.channel();
+        let extra = CandidateExtra {
+            pan: "115",
+            delivery,
+            unlock_points,
+            file_count: files_est,
+            expandable: source_kind == "logical_season" || files_est > 1,
+            osm_source: OsmSourcePayload {
+                source_kind: &source_kind,
+                source_id,
+                hub_id: item.hub_id.as_deref(),
+                tmdb_id: item
+                    .tmdb_id
+                    .as_deref()
+                    .or_else(|| parent.and_then(|p| p.tmdb_id.as_deref())),
+                item_type: item.item_type.as_deref().or(item.display_type.as_deref()),
+                season_number: season,
+                episode_number: ep_num,
+                title: base_title,
+                release_year: year,
+                sha1: item
+                    .sha1
+                    .as_deref()
+                    .or(item.file_sha1.as_deref())
+                    .map(str::to_ascii_uppercase),
+                size: size_bytes,
+                file_name: item.file_name.as_deref().or(item.name.as_deref()),
+                preid: item.preid.as_deref().or(item.pre_sha1.as_deref()),
+                content_version_key: item.content_version_key.as_deref().or_else(|| {
+                    item.logical_group
+                        .0
+                        .as_ref()?
+                        .content_version_key
+                        .as_deref()
+                }),
+                share_code: ch.and_then(|c| c.share_code.as_deref()),
+                receive_code: ch.and_then(|c| c.receive_code.as_deref()),
+                share_channel_id: ch.and_then(|c| c.channel_id.as_deref()),
+                share_valid,
+            },
+        };
         out.push(Candidate {
             id: format!("{source_kind}:{source_id}"),
             title: parts.join(" "),
             size_bytes,
-            resolution,
-            source_tag: effect.or(codec),
+            resolution: resolution.map(str::to_owned),
+            source_tag: effect.or(codec).map(str::to_owned),
             subtitle_tag,
-            extra_json: extra.to_string(),
+            extra_json: serde_json::to_string(&extra).unwrap_or_else(|_| "{}".to_owned()),
         });
     }
     out
+}
+
+#[cfg(test)]
+pub fn parse_cloud_search(
+    payload: &Value,
+    requested_season: Option<u32>,
+    prefer_share_channel: bool,
+    include_episodes: bool,
+) -> Vec<Candidate> {
+    let raw = serde_json::to_vec(payload).unwrap_or_default();
+    parse_cloud_search_bytes(
+        raw,
+        requested_season,
+        prefer_share_channel,
+        include_episodes,
+    )
 }
 
 pub fn share_url_from_channel(channel: &Value) -> Option<String> {
@@ -1105,6 +2235,140 @@ pub fn share_url_from_channel(channel: &Value) -> Option<String> {
         Some(p) => format!("https://115.com/s/{code}?password={p}"),
         None => format!("https://115.com/s/{code}"),
     })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RapidFile {
+    pub file_name: String,
+    pub sha1: String,
+    pub size_bytes: u64,
+    pub pre_sha1: Option<String>,
+    pub episode_number: Option<u32>,
+    pub source_kind: String,
+    pub source_id: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawManifestRow {
+    sha1: OptText,
+    file_sha1: OptText,
+    size: OptU64,
+    file_size: OptU64,
+    size_bytes: OptU64,
+    file_name: OptText,
+    name: OptText,
+    asset_id: OptText,
+    source_id: OptText,
+    source_ref_id: OptText,
+    episode_source_id: OptText,
+    preid: OptText,
+    pre_sha1: OptText,
+    episode_number: OptI64,
+    ep_num: OptI64,
+    rapid_meta_json: OptSpecs,
+    media_signature_json: OptSpecs,
+    summary_json: OptSpecs,
+    raw_summary_json: OptSpecs,
+    version_summary: OptSpecs,
+}
+
+impl RawManifestRow {
+    fn size(&self) -> u64 {
+        self.size
+            .0
+            .or(self.file_size.0)
+            .or(self.size_bytes.0)
+            .filter(|&s| s > 0)
+            .or_else(|| {
+                [
+                    self.rapid_meta_json.0.as_ref(),
+                    self.media_signature_json.0.as_ref(),
+                    self.summary_json.0.as_ref(),
+                    self.raw_summary_json.0.as_ref(),
+                    self.version_summary.0.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+                .find_map(SummarySpecs::size)
+            })
+            .unwrap_or(0)
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawManifest {
+    files: Vec<RawManifestRow>,
+    items: Vec<RawManifestRow>,
+}
+
+/// Parses `/api/v1/logical-seasons/{id}/manifest` directly from bytes with zero `Value` cloning.
+pub fn parse_manifest_bytes(raw: &[u8]) -> Vec<RapidFile> {
+    let Ok(manifest) = serde_json::from_slice::<RawManifest>(raw) else {
+        return Vec::new();
+    };
+    let rows = if !manifest.files.is_empty() {
+        manifest.files
+    } else {
+        manifest.items
+    };
+    let mut found = Vec::with_capacity(rows.len());
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    for r in rows {
+        let size_bytes = r.size();
+        let Some(sha1) = r
+            .sha1
+            .0
+            .or(r.file_sha1.0)
+            .map(|s| s.to_ascii_uppercase())
+            .filter(|s| is_hex_40(s))
+        else {
+            continue;
+        };
+        let Some(file_name) = r.file_name.0.or(r.name.0) else {
+            continue;
+        };
+        let Some(source_id) = r
+            .asset_id
+            .0
+            .or(r.source_id.0)
+            .or(r.source_ref_id.0)
+            .or(r.episode_source_id.0)
+        else {
+            continue;
+        };
+        if size_bytes == 0 || !seen.insert((sha1.clone(), file_name.clone())) {
+            continue;
+        }
+        let pre_sha1 = r
+            .preid
+            .0
+            .or(r.pre_sha1.0)
+            .map(|s| s.to_ascii_uppercase())
+            .filter(|s| is_hex_40(s));
+        let episode_number = r
+            .episode_number
+            .0
+            .or(r.ep_num.0)
+            .filter(|&e| e > 0)
+            .and_then(|e| u32::try_from(e).ok());
+        found.push(RapidFile {
+            file_name,
+            sha1,
+            size_bytes,
+            pre_sha1,
+            episode_number,
+            source_kind: "logical_episode".to_owned(),
+            source_id,
+        });
+    }
+    found
+}
+
+#[cfg(test)]
+pub fn extract_manifest_files(manifest: &Value) -> Vec<RapidFile> {
+    parse_manifest_bytes(&serde_json::to_vec(manifest).unwrap_or_default())
 }
 
 fn file_size_from_value(v: &Value) -> u64 {
@@ -1145,98 +2409,79 @@ fn is_video_name(name: &str) -> bool {
     VIDEO_EXTS.contains(&ext.to_ascii_lowercase().as_str())
 }
 
-fn extract_best_asset_map_files(container: &Value, default_kind: &str) -> Vec<Value> {
+fn rapid_file_from_value(v: &Value, default_kind: &str, force_kind: bool) -> Option<RapidFile> {
+    let sha1 = text_field(v, &["sha1", "file_sha1"])
+        .map(|s| s.to_ascii_uppercase())
+        .filter(|s| is_hex_40(s))?;
+    let size_bytes = file_size_from_value(v);
+    if size_bytes == 0 {
+        return None;
+    }
+    let file_name = text_field(v, &["file_name", "name"]).unwrap_or_else(|| format!("{sha1}.mkv"));
+    let pre_sha1 = text_field(v, &["preid", "pre_sha1"])
+        .map(|s| s.to_ascii_uppercase())
+        .filter(|s| is_hex_40(s));
+    let episode_number = opt_i64(v.get("episode_number").or_else(|| v.get("ep_num")))
+        .filter(|&e| e > 0)
+        .and_then(|e| u32::try_from(e).ok());
+    let source_kind = if force_kind {
+        default_kind.to_owned()
+    } else {
+        let k = normalize_source_kind(v);
+        if k.is_empty() {
+            default_kind.to_owned()
+        } else {
+            k
+        }
+    };
+    let source_id = text_field(
+        v,
+        &[
+            "asset_id",
+            "source_id",
+            "source_ref_id",
+            "episode_source_id",
+            "id",
+        ],
+    )
+    .unwrap_or_default();
+    Some(RapidFile {
+        file_name,
+        sha1,
+        size_bytes,
+        pre_sha1,
+        episode_number,
+        source_kind,
+        source_id,
+    })
+}
+
+fn extract_best_asset_map_files(container: &Value, default_kind: &str) -> Vec<RapidFile> {
     let map_val = parse_json_obj(container.get("best_asset_map"));
     let Some(map) = map_val.as_object().filter(|m| !m.is_empty()) else {
         return Vec::new();
     };
     let mut keys: Vec<&String> = map.keys().collect();
     keys.sort_by_key(|k| k.parse::<u32>().unwrap_or(u32::MAX));
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(keys.len());
     for k in keys {
         let Some(entry) = map.get(k).filter(|v| v.is_object()) else {
             return Vec::new();
         };
-        let sha1 = text_field(entry, &["sha1", "file_sha1"])
-            .map(|s| s.to_ascii_uppercase())
-            .unwrap_or_default();
-        let size = file_size_from_value(entry);
-        let file_name = text_field(entry, &["file_name", "name"]).unwrap_or_default();
-        if !is_hex_40(&sha1) || size == 0 || file_name.is_empty() {
+        if text_field(entry, &["file_name", "name"]).is_none() {
             return Vec::new();
         }
-        let mut obj = entry.clone();
-        if let Some(m) = obj.as_object_mut() {
-            m.insert("sha1".to_owned(), json!(sha1));
-            m.insert("size".to_owned(), json!(size));
-            m.insert("file_name".to_owned(), json!(file_name));
-            if default_kind == "logical_episode" {
-                m.insert("source_kind".to_owned(), json!("logical_episode"));
-            } else {
-                m.entry("source_kind".to_owned())
-                    .or_insert_with(|| json!(default_kind));
-            }
-            if let Some(aid) = text_field(entry, &["asset_id", "source_id", "source_ref_id"]) {
-                m.insert("source_id".to_owned(), json!(aid));
-            }
-        }
-        out.push(obj);
+        let Some(rf) =
+            rapid_file_from_value(entry, default_kind, default_kind == "logical_episode")
+        else {
+            return Vec::new();
+        };
+        out.push(rf);
     }
     out
 }
 
-pub fn extract_manifest_files(manifest: &Value) -> Vec<Value> {
-    let Some(rows) = manifest
-        .get("files")
-        .or_else(|| manifest.get("items"))
-        .and_then(Value::as_array)
-    else {
-        return Vec::new();
-    };
-    let mut found = Vec::new();
-    let mut seen: HashSet<(String, String)> = HashSet::new();
-    for raw in rows {
-        if !raw.is_object() {
-            continue;
-        }
-        let Some(sha1) = text_field(raw, &["sha1", "file_sha1"])
-            .map(|s| s.to_ascii_uppercase())
-            .filter(|s| is_hex_40(s))
-        else {
-            continue;
-        };
-        let size = file_size_from_value(raw);
-        let Some(file_name) = text_field(raw, &["file_name", "name"]) else {
-            continue;
-        };
-        let Some(id) = text_field(
-            raw,
-            &[
-                "asset_id",
-                "source_id",
-                "source_ref_id",
-                "episode_source_id",
-            ],
-        ) else {
-            continue;
-        };
-        if size == 0 || !seen.insert((sha1.clone(), file_name.clone())) {
-            continue;
-        }
-        let mut entry = raw.clone();
-        if let Some(m) = entry.as_object_mut() {
-            m.insert("sha1".to_owned(), json!(sha1));
-            m.insert("size".to_owned(), json!(size));
-            m.insert("file_name".to_owned(), json!(file_name));
-            m.insert("source_kind".to_owned(), json!("logical_episode"));
-            m.insert("source_id".to_owned(), json!(id));
-        }
-        found.push(entry);
-    }
-    found
-}
-
-pub fn extract_rapid_files(payload: &Value, default_kind: &str) -> Vec<Value> {
+pub fn extract_rapid_files(payload: &Value, default_kind: &str) -> Vec<RapidFile> {
     for candidate in [
         Some(payload),
         payload.get("logical_group"),
@@ -1257,7 +2502,7 @@ pub fn extract_rapid_files(payload: &Value, default_kind: &str) -> Vec<Value> {
         value: &Value,
         depth: usize,
         default_kind: &str,
-        found: &mut Vec<Value>,
+        found: &mut Vec<RapidFile>,
         seen: &mut HashSet<(String, String)>,
     ) {
         if depth > 8 {
@@ -1270,27 +2515,10 @@ pub fn extract_rapid_files(payload: &Value, default_kind: &str) -> Vec<Value> {
             return;
         }
         let Some(obj) = value.as_object() else { return };
-        if let Some(sha1) =
-            text_field(value, &["sha1", "file_sha1"]).map(|s| s.to_ascii_uppercase())
-            && is_hex_40(&sha1)
-        {
-            let size = file_size_from_value(value);
-            if size > 0 {
-                let name = text_field(value, &["file_name", "name"]).unwrap_or_default();
-                let key = (sha1.clone(), name.clone());
-                if seen.insert(key) {
-                    let mut entry = value.clone();
-                    if let Some(m) = entry.as_object_mut() {
-                        m.insert("sha1".to_owned(), json!(sha1));
-                        m.insert("size".to_owned(), json!(size));
-                        if !name.is_empty() {
-                            m.insert("file_name".to_owned(), json!(name));
-                        }
-                        m.entry("source_kind".to_owned())
-                            .or_insert_with(|| json!(default_kind));
-                    }
-                    found.push(entry);
-                }
+        if let Some(rf) = rapid_file_from_value(value, default_kind, false) {
+            let key = (rf.sha1.clone(), rf.file_name.clone());
+            if seen.insert(key) {
+                found.push(rf);
             }
         }
         for key in [
@@ -1318,7 +2546,7 @@ pub fn extract_rapid_files(payload: &Value, default_kind: &str) -> Vec<Value> {
     found
 }
 
-pub fn select_files_for_source(source: &Value, mut files: Vec<Value>) -> Vec<Value> {
+pub fn select_files_for_source(source: &Value, mut files: Vec<RapidFile>) -> Vec<RapidFile> {
     let kind = normalize_source_kind(source);
     let wanted_sha1 = text_field(source, &["sha1", "file_sha1"]).map(|s| s.to_ascii_uppercase());
     let wanted_id = source_id_of_kind(source, &kind);
@@ -1328,13 +2556,10 @@ pub fn select_files_for_source(source: &Value, mut files: Vec<Value>) -> Vec<Val
     {
         let mut fallback = None;
         for f in files {
-            let fs = text_field(&f, &["sha1", "file_sha1"])
-                .map(|s| s.to_ascii_uppercase())
-                .unwrap_or_default();
-            if fs != sha1 {
+            if f.sha1 != sha1 {
                 continue;
             }
-            if !wanted_id.is_empty() && source_id_of_kind(&f, &kind) == wanted_id {
+            if !wanted_id.is_empty() && f.source_id == wanted_id {
                 return vec![f];
             }
             if fallback.is_none() {
@@ -1343,67 +2568,82 @@ pub fn select_files_for_source(source: &Value, mut files: Vec<Value>) -> Vec<Val
         }
         return fallback.into_iter().collect();
     }
-    let videos: Vec<Value> = files
+    files
         .drain(..)
-        .filter(|f| {
-            let name = text_field(f, &["file_name", "name"]).unwrap_or_default();
-            name.is_empty() || is_video_name(&name)
-        })
-        .collect();
-    videos
+        .filter(|f| f.file_name.is_empty() || is_video_name(&f.file_name))
+        .collect()
 }
 
-pub fn build_rapid_plan(source: &Value, files: &[Value]) -> Result<Value, Fail> {
-    let source_kind = normalize_source_kind(source);
-    let source_id = source_id_of_kind(source, &source_kind);
-    let mut plan_files = Vec::new();
-    for f in files {
-        let sha1 = text_field(f, &["sha1", "file_sha1"])
-            .map(|s| s.to_ascii_uppercase())
-            .filter(|s| is_hex_40(s))
-            .ok_or_else(|| fail("BAD_RESPONSE", "共享中心返回的文件缺少有效 SHA-1", false))?;
-        let size_bytes = file_size_from_value(f);
-        if size_bytes == 0 {
-            return Err(fail("BAD_RESPONSE", "共享中心返回的文件大小无效", false));
-        }
-        let file_name =
-            text_field(f, &["file_name", "name"]).unwrap_or_else(|| format!("{sha1}.mkv"));
-        let pre_sha1 = text_field(f, &["preid", "pre_sha1"])
-            .map(|s| s.to_ascii_uppercase())
-            .filter(|s| is_hex_40(s));
-        let f_kind = {
-            let k = normalize_source_kind(f);
-            if k.is_empty() { source_kind.clone() } else { k }
-        };
-        let f_id = {
-            let id = source_id_of_kind(f, &f_kind);
-            if id.is_empty() { source_id.clone() } else { id }
-        };
-        let episode_number = opt_i64(f.get("episode_number").or_else(|| f.get("ep_num")))
-            .filter(|&e| e > 0)
-            .and_then(|e| u32::try_from(e).ok());
-        let mut entry = json!({
-            "file_name": file_name,
-            "sha1": sha1,
-            "size_bytes": size_bytes,
-            "pre_sha1": pre_sha1,
-            "points": 1,
-            "token": {
-                "source_kind": f_kind,
-                "source_id": f_id,
-            }
-        });
-        if let (Some(ep), Some(obj)) = (episode_number, entry.as_object_mut()) {
-            obj.insert("episode_number".to_owned(), json!(ep));
-        }
-        plan_files.push(entry);
-    }
-    if plan_files.is_empty() {
+#[derive(Serialize)]
+struct RapidToken<'a> {
+    source_kind: &'a str,
+    source_id: &'a str,
+}
+
+#[derive(Serialize)]
+struct RapidPlanFile<'a> {
+    file_name: &'a str,
+    sha1: &'a str,
+    size_bytes: u64,
+    pre_sha1: Option<&'a str>,
+    points: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    episode_number: Option<u32>,
+    token: RapidToken<'a>,
+}
+
+#[derive(Serialize)]
+struct RapidPlan<'a> {
+    kind: &'static str,
+    folder_name: Option<String>,
+    atomic: bool,
+    files: Vec<RapidPlanFile<'a>>,
+}
+
+pub fn build_rapid_plan_json(source: &Value, files: &[RapidFile]) -> Result<String, Fail> {
+    if files.is_empty() {
         return Err(fail(
             "NOT_FOUND",
             "共享中心没有返回可秒传的视频文件清单",
             false,
         ));
+    }
+    let source_kind = normalize_source_kind(source);
+    let source_id = source_id_of_kind(source, &source_kind);
+    let mut plan_files = Vec::with_capacity(files.len());
+    for f in files {
+        if !is_hex_40(&f.sha1) {
+            return Err(fail(
+                "BAD_RESPONSE",
+                "共享中心返回的文件缺少有效 SHA-1",
+                false,
+            ));
+        }
+        if f.size_bytes == 0 {
+            return Err(fail("BAD_RESPONSE", "共享中心返回的文件大小无效", false));
+        }
+        let f_kind = if f.source_kind.is_empty() {
+            source_kind.as_str()
+        } else {
+            f.source_kind.as_str()
+        };
+        let f_id = if f.source_id.is_empty() {
+            source_id.as_str()
+        } else {
+            f.source_id.as_str()
+        };
+        plan_files.push(RapidPlanFile {
+            file_name: &f.file_name,
+            sha1: &f.sha1,
+            size_bytes: f.size_bytes,
+            pre_sha1: f.pre_sha1.as_deref(),
+            points: 1,
+            episode_number: f.episode_number,
+            token: RapidToken {
+                source_kind: f_kind,
+                source_id: f_id,
+            },
+        });
     }
     let atomic = source_kind == "logical_season" && plan_files.len() > 1;
     let folder_name = if atomic {
@@ -1421,12 +2661,21 @@ pub fn build_rapid_plan(source: &Value, files: &[Value]) -> Result<Value, Fail> 
     } else {
         None
     };
-    Ok(json!({
-        "kind": "p115_rapid",
-        "folder_name": folder_name,
-        "atomic": atomic,
-        "files": plan_files,
-    }))
+    let plan = RapidPlan {
+        kind: "p115_rapid",
+        folder_name,
+        atomic,
+        files: plan_files,
+    };
+    serde_json::to_string(&plan)
+        .map_err(|e| fail("BAD_RESPONSE", format!("生成计划失败：{e}"), false))
+}
+
+#[cfg(test)]
+pub fn build_rapid_plan(source: &Value, files: &[RapidFile]) -> Result<Value, Fail> {
+    build_rapid_plan_json(source, files).and_then(|s| {
+        serde_json::from_str(&s).map_err(|e| fail("BAD_RESPONSE", e.to_string(), false))
+    })
 }
 
 pub fn parse_lease_reply(body: &Value) -> Value {
@@ -1642,12 +2891,101 @@ mod tests {
     }
 
     #[test]
-    fn base64_encode_matches_standard_vectors() {
-        assert_eq!(base64_encode(b""), "");
-        assert_eq!(base64_encode(b"f"), "Zg==");
-        assert_eq!(base64_encode(b"fo"), "Zm8=");
-        assert_eq!(base64_encode(b"foo"), "Zm9v");
-        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+    fn compile_time_qr_data_url_is_valid_ascii_jpeg() {
+        let data_url = include_str!(concat!(env!("OUT_DIR"), "/ptskm.dataurl"));
+        assert!(data_url.starts_with("data:image/jpeg;base64,/9j/"));
+        assert!(
+            data_url
+                .bytes()
+                .all(|b| b.is_ascii() && b != b'"' && b != b'\\')
+        );
+        let info = build_purchase_info(None, data_url);
+        assert_eq!(info["qr"]["image_data_url"], data_url);
+    }
+
+    #[test]
+    fn cloud_search_counts_stringified_best_asset_map_and_reads_nested_specs() {
+        let payload = json!({
+            "items": [
+                {
+                    "title": "Series",
+                    "tmdb_id": 77,
+                    "versions": [
+                        {
+                            "source_kind": "logical_season",
+                            "logical_group_id": "svg_77",
+                            "best_asset_map": r#"{"1":{"sha1":"a"},"2":{"sha1":"b"},"3":{"sha1":"c"}}"#,
+                            "version_summary": r#"{"resolution":"2160p","dynamic_range":"DoVi","video_codec":"HEVC"}"#,
+                            "unused_blob": "x".repeat(4096)
+                        }
+                    ]
+                }
+            ]
+        });
+        let found = parse_cloud_search(&payload, None, true, true);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].resolution.as_deref(), Some("2160p"));
+        assert_eq!(found[0].source_tag.as_deref(), Some("DoVi"));
+        let extra: Value = serde_json::from_str(&found[0].extra_json).unwrap();
+        assert_eq!(extra["file_count"], 3);
+        assert_eq!(extra["unlock_points"], 3);
+        assert_eq!(extra["expandable"], true);
+    }
+
+    #[test]
+    fn compact_best_asset_map_handles_escaped_raw_numeric_and_value_lookalikes() {
+        let raw = serde_json::to_vec(&json!({
+            "items": [
+                {
+                    "title": r#"literal "best_asset_map":{"fake":1}"#,
+                    "source_kind": "logical_season",
+                    "logical_group_id": "svg_1",
+                    "best_asset_map": r#"{"1":{"name":"a\\\"b\\c:d"},"2":{"sha1":"x"}}"#,
+                },
+                {
+                    "title": "Raw object",
+                    "source_kind": "logical_season",
+                    "logical_group_id": "svg_2",
+                    "best_asset_map": { "1": { "sha1": "a" }, "2": { "sha1": "b" } },
+                },
+                {
+                    "title": "Numeric ignored",
+                    "source_kind": "logical_season",
+                    "logical_group_id": "svg_3",
+                    "best_asset_map": 99,
+                },
+                {
+                    "title": "Non-object string",
+                    "source_kind": "logical_season",
+                    "logical_group_id": "svg_4",
+                    "best_asset_map": "not-json",
+                },
+                {
+                    "title": "Trailing garbage",
+                    "source_kind": "logical_season",
+                    "logical_group_id": "svg_5",
+                    "best_asset_map": r#"{"1":1}junk"#,
+                }
+            ]
+        }))
+        .unwrap();
+        let before = raw.len();
+        let mut compacted = raw.clone();
+        compact_best_asset_map_in_place(&mut compacted);
+        assert!(compacted.len() < before);
+        let found = parse_cloud_search_bytes(raw, None, true, true);
+        assert_eq!(found.len(), 5);
+        let count_of = |idx: usize| {
+            serde_json::from_str::<Value>(&found[idx].extra_json).unwrap()["file_count"]
+                .as_u64()
+                .unwrap()
+        };
+        assert_eq!(count_of(0), 2);
+        assert_eq!(count_of(1), 2);
+        assert_eq!(count_of(2), 1);
+        assert_eq!(count_of(3), 1);
+        assert_eq!(count_of(4), 1);
+        assert!(found[0].title.contains(r#""best_asset_map""#));
     }
 
     #[test]
