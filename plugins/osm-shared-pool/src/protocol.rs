@@ -1,16 +1,17 @@
 //! Host-independent protocol helpers for the OSM shared pool.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
 use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 pub const DEFAULT_CENTER: &str = "https://shared.55565576.xyz";
 pub const DEFAULT_AUTH: &str = "https://auth.55565576.xyz";
-pub const DEFAULT_VERSION: &str = "1.0.49";
+pub const DEFAULT_VERSION: &str = "1.0.55";
 pub const OFFICIAL_WIKI_URL: &str = "https://hbq0405.github.io/emby-toolkit/zh/";
 pub const OFFICIAL_BOT_URL: &str = "https://t.me/metkd_bot";
 pub const LIFETIME_EXPIRE: &str = "2099-12-31T23:59:59Z";
@@ -91,10 +92,13 @@ pub fn validate_base_url(
     Ok(raw.trim_end_matches('/').to_owned())
 }
 
+/// The version sent to the center: the configured one, unless it is older than the version this
+/// plugin was checked against (a saved old default would be refused as too low).
 pub fn client_version(configured: Option<&str>) -> String {
+    let parts = |v: &str| -> Option<Vec<u32>> { v.split('.').map(|p| p.parse().ok()).collect() };
     configured
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|v| parts(v) > parts(DEFAULT_VERSION))
         .unwrap_or(DEFAULT_VERSION)
         .to_owned()
 }
@@ -586,14 +590,6 @@ fn text_field(v: &Value, keys: &[&str]) -> Option<String> {
         Some(Value::Number(n)) => Some(n.to_string()),
         _ => None,
     })
-}
-
-fn parse_json_obj(v: Option<&Value>) -> Value {
-    match v {
-        Some(Value::Object(_)) => v.cloned().unwrap_or(Value::Null),
-        Some(Value::String(s)) => serde_json::from_str(s).unwrap_or(Value::Null),
-        _ => Value::Null,
-    }
 }
 
 fn is_hex_40(s: &str) -> bool {
@@ -2371,35 +2367,471 @@ pub fn extract_manifest_files(manifest: &Value) -> Vec<RapidFile> {
     parse_manifest_bytes(&serde_json::to_vec(manifest).unwrap_or_default())
 }
 
-fn file_size_from_value(v: &Value) -> u64 {
-    if let Some(s) = opt_u64(
-        v.get("size")
-            .or_else(|| v.get("file_size"))
-            .or_else(|| v.get("size_bytes")),
-    ) && s > 0
-    {
-        return s;
+/// Visitor methods for JSON scalars a structured field does not care about.
+macro_rules! scalars_are_default {
+    () => {
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(Self::Value::default())
+        }
+        fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(Self::Value::default())
+        }
+        fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(Self::Value::default())
+        }
+        fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(Self::Value::default())
+        }
+        fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(Self::Value::default())
+        }
+    };
+}
+
+/// `rapid_meta_json`: the size it states, and the files nested in it when it is an object.
+#[derive(Default)]
+struct MetaNode {
+    size: Option<u64>,
+    files: Vec<RapidFile>,
+}
+
+impl<'de> Deserialize<'de> for MetaNode {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = MetaNode;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("metadata object or JSON-encoded string")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                let node = RawFileNode::deserialize(de::value::MapAccessDeserializer::new(map))?;
+                Ok(MetaNode {
+                    size: node.stated_size().or(node.total_size.0.filter(|&s| s > 0)),
+                    files: node.into_files(),
+                })
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(MetaNode {
+                    size: serde_json::from_str::<SummarySpecs>(v)
+                        .ok()
+                        .and_then(|s| s.size()),
+                    files: Vec::new(),
+                })
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut files = Vec::new();
+                while let Some(mut item) = seq.next_element::<FileTree>()? {
+                    files.append(&mut item.files);
+                }
+                Ok(MetaNode { size: None, files })
+            }
+            scalars_are_default!();
+        }
+        d.deserialize_any(V)
     }
-    for key in [
-        "rapid_meta_json",
-        "media_signature_json",
-        "summary_json",
-        "raw_summary_json",
-        "version_summary",
-    ] {
-        let nested = parse_json_obj(v.get(key));
-        if let Some(s) = opt_u64(
-            nested
-                .get("size")
-                .or_else(|| nested.get("file_size"))
-                .or_else(|| nested.get("size_bytes"))
-                .or_else(|| nested.get("total_size")),
-        ) && s > 0
-        {
-            return s;
+}
+
+/// Files found in an object or a list of objects.
+#[derive(Default)]
+struct FileTree<'a> {
+    files: Vec<RapidFile>,
+    /// The object's own `best_asset_map`, unparsed.
+    asset_map: Option<&'a RawValue>,
+    /// Those of its `logical_group`, `item` and `detail`.
+    inner_asset_maps: [Option<&'a RawValue>; 3],
+}
+
+impl<'de: 'a, 'a> Deserialize<'de> for FileTree<'a> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = FileTree<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("file object or list of file objects")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                let node = RawFileNode::deserialize(de::value::MapAccessDeserializer::new(map))?;
+                Ok(FileTree {
+                    asset_map: node.best_asset_map,
+                    inner_asset_maps: [
+                        node.logical_group.asset_map,
+                        node.item.asset_map,
+                        node.detail.asset_map,
+                    ],
+                    files: node.into_files(),
+                })
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut files = Vec::new();
+                while let Some(mut item) = seq.next_element::<FileTree>()? {
+                    files.append(&mut item.files);
+                }
+                Ok(FileTree {
+                    files,
+                    ..FileTree::default()
+                })
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(FileTree::default())
+            }
+            scalars_are_default!();
+        }
+        d.deserialize_any(V)
+    }
+}
+
+/// One object of a detail or children reply: only what can describe a video file is read, the
+/// rest is skipped without being allocated.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawFileNode<'a> {
+    source_kind: OptText,
+    kind: OptText,
+    item_type: OptText,
+    display_type: OptText,
+    group_id: OptText,
+    logical_group_id: OptText,
+    asset_id: OptText,
+    source_id: OptText,
+    source_ref_id: OptText,
+    episode_source_id: OptText,
+    id: OptText,
+    sha1: OptText,
+    file_sha1: OptText,
+    size: OptU64,
+    file_size: OptU64,
+    size_bytes: OptU64,
+    total_size: OptU64,
+    file_name: OptText,
+    name: OptText,
+    preid: OptText,
+    pre_sha1: OptText,
+    episode_number: OptI64,
+    ep_num: OptI64,
+    rapid_meta_json: MetaNode,
+    // Kept as text: long blobs repeated on every row, and only read for a row without a size.
+    #[serde(borrow)]
+    media_signature_json: Option<&'a RawValue>,
+    #[serde(borrow)]
+    summary_json: Option<&'a RawValue>,
+    #[serde(borrow)]
+    raw_summary_json: Option<&'a RawValue>,
+    #[serde(borrow)]
+    version_summary: Option<&'a RawValue>,
+    // Also text: only the outermost ones are used.
+    #[serde(borrow)]
+    best_asset_map: Option<&'a RawValue>,
+    #[serde(borrow)]
+    logical_group: FileTree<'a>,
+    #[serde(borrow)]
+    files: FileTree<'a>,
+    #[serde(borrow)]
+    items: FileTree<'a>,
+    #[serde(borrow)]
+    item: FileTree<'a>,
+    #[serde(borrow)]
+    sources: FileTree<'a>,
+    #[serde(borrow)]
+    resources: FileTree<'a>,
+    #[serde(borrow)]
+    versions: FileTree<'a>,
+    #[serde(borrow)]
+    children: FileTree<'a>,
+    #[serde(borrow)]
+    pack_items: FileTree<'a>,
+    #[serde(borrow)]
+    data: FileTree<'a>,
+    #[serde(borrow)]
+    results: FileTree<'a>,
+    #[serde(borrow)]
+    detail: FileTree<'a>,
+    #[serde(borrow)]
+    manifest: FileTree<'a>,
+    #[serde(borrow)]
+    payload_json: FileTree<'a>,
+}
+
+impl RawFileNode<'_> {
+    fn stated_size(&self) -> Option<u64> {
+        self.size
+            .0
+            .or(self.file_size.0)
+            .or(self.size_bytes.0)
+            .filter(|&s| s > 0)
+    }
+
+    /// The file this object itself describes. `source_kind` stays empty when it names none, and
+    /// `size_bytes` is 0 when no field that was read states it.
+    fn own_file(&self) -> Option<RapidFile> {
+        let hex = |a: &OptText, b: &OptText| {
+            a.as_deref()
+                .or(b.as_deref())
+                .filter(|s| is_hex_40(s))
+                .map(str::to_ascii_uppercase)
+        };
+        let sha1 = hex(&self.sha1, &self.file_sha1)?;
+        let size_bytes = self
+            .stated_size()
+            .or(self.rapid_meta_json.size)
+            .or_else(|| {
+                [
+                    self.media_signature_json,
+                    self.summary_json,
+                    self.raw_summary_json,
+                    self.version_summary,
+                ]
+                .into_iter()
+                .flatten()
+                .find_map(|raw| serde_json::from_str::<OptSpecs>(raw.get()).ok()?.0?.size())
+            })
+            .unwrap_or(0);
+        let first =
+            |fields: &[&OptText]| fields.iter().find_map(|f| f.as_deref().map(str::to_owned));
+        let kind = first(&[
+            &self.source_kind,
+            &self.kind,
+            &self.item_type,
+            &self.display_type,
+        ]);
+        let group = first(&[
+            &self.group_id,
+            &self.logical_group_id,
+            &self.source_id,
+            &self.source_ref_id,
+        ]);
+        Some(RapidFile {
+            file_name: first(&[&self.file_name, &self.name])
+                .unwrap_or_else(|| format!("{sha1}.mkv")),
+            size_bytes,
+            pre_sha1: hex(&self.preid, &self.pre_sha1),
+            episode_number: self
+                .episode_number
+                .0
+                .or(self.ep_num.0)
+                .filter(|&e| e > 0)
+                .and_then(|e| u32::try_from(e).ok()),
+            source_kind: normalize_kind_str(kind.as_deref(), group.as_deref()),
+            source_id: first(&[
+                &self.asset_id,
+                &self.source_id,
+                &self.source_ref_id,
+                &self.episode_source_id,
+                &self.id,
+            ])
+            .unwrap_or_default(),
+            sha1,
+        })
+    }
+
+    fn into_files(self) -> Vec<RapidFile> {
+        let mut found: Vec<RapidFile> = self.own_file().into_iter().collect();
+        for tree in [
+            self.files,
+            self.items,
+            self.item,
+            self.sources,
+            self.resources,
+            self.versions,
+            self.children,
+            self.pack_items,
+            self.data,
+            self.results,
+            self.detail,
+            self.manifest,
+            self.payload_json,
+        ] {
+            found.extend(tree.files);
+        }
+        found.extend(self.rapid_meta_json.files);
+        found
+    }
+}
+
+/// End of the JSON string opening at `bytes[i]`.
+fn string_end(bytes: &[u8], mut i: usize) -> usize {
+    i += 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => return i + 1,
+            b'\\' => i += 2,
+            _ => i += 1,
         }
     }
-    0
+    bytes.len()
+}
+
+/// End of the JSON value starting at `bytes[i]`.
+fn value_end(bytes: &[u8], mut i: usize) -> usize {
+    let mut depth = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                i = string_end(bytes, i);
+                if depth == 0 {
+                    return i;
+                }
+                continue;
+            }
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' if depth <= 1 => return i + depth,
+            b'}' | b']' => depth -= 1,
+            b',' if depth == 0 => return i,
+            _ => {}
+        }
+        i += 1;
+    }
+    bytes.len()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Text {
+    Reply,
+    /// A `best_asset_map`, whose own keys are episode numbers.
+    AssetMap,
+}
+
+/// Copies `raw` with every value that says nothing about a file replaced by `0`. A plain byte
+/// scan costs a fraction of the fuel `serde_json` needs to skip the same text, and most of a
+/// reply is such text. `specs` keeps the metadata blobs that may state a missing size.
+fn strip_unused(raw: &str, text: Text, specs: bool) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = String::with_capacity(raw.len() / 4);
+    let (mut i, mut kept, mut depth) = (0usize, 0usize, 0usize);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {}
+            b'{' | b'[' => {
+                depth += 1;
+                i += 1;
+                continue;
+            }
+            b'}' | b']' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+                continue;
+            }
+            _ => {
+                i += 1;
+                continue;
+            }
+        }
+        let key_end = string_end(bytes, i);
+        let key = bytes.get(i + 1..key_end - 1).unwrap_or_default();
+        let blank = |mut at: usize| {
+            while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
+                at += 1;
+            }
+            at
+        };
+        i = blank(key_end);
+        if bytes.get(i) != Some(&b':') {
+            continue;
+        }
+        i = blank(i + 1);
+        let keep = match key {
+            _ if text == Text::AssetMap && depth == 1 => true,
+            // Rows (depth 3 and up) repeat the map of their season; only the outer ones count.
+            b"best_asset_map" => {
+                if depth <= 2 {
+                    i = value_end(bytes, i);
+                    continue;
+                }
+                false
+            }
+            b"media_signature_json"
+            | b"summary_json"
+            | b"raw_summary_json"
+            | b"version_summary" => {
+                if specs {
+                    i = value_end(bytes, i);
+                    continue;
+                }
+                false
+            }
+            b"rapid_meta_json" => specs || bytes.get(i) != Some(&b'"'),
+            b"source_kind" | b"kind" | b"item_type" | b"display_type" | b"group_id"
+            | b"logical_group_id" | b"asset_id" | b"source_id" | b"source_ref_id"
+            | b"episode_source_id" | b"id" | b"sha1" | b"file_sha1" | b"size" | b"file_size"
+            | b"size_bytes" | b"total_size" | b"file_name" | b"name" | b"preid" | b"pre_sha1"
+            | b"episode_number" | b"ep_num" | b"logical_group" | b"files" | b"items" | b"item"
+            | b"sources" | b"resources" | b"versions" | b"children" | b"pack_items" | b"data"
+            | b"results" | b"detail" | b"manifest" | b"payload_json" => true,
+            _ => false,
+        };
+        if !keep {
+            out.push_str(&raw[kept..i]);
+            out.push('0');
+            i = value_end(bytes, i);
+            kept = i;
+        }
+    }
+    out.push_str(&raw[kept..]);
+    out
+}
+
+/// Every episode of a `best_asset_map` (an object or its JSON text) in order, or nothing when
+/// one of them is not a usable file.
+fn parse_asset_map(raw: &RawValue, specs: bool) -> Option<Vec<RapidFile>> {
+    let text = raw.get();
+    let decoded: String;
+    let text = if text.starts_with('"') {
+        decoded = serde_json::from_str(text).ok()?;
+        &decoded
+    } else {
+        text
+    };
+    let text = strip_unused(text, Text::AssetMap, specs);
+    let mut entries: Vec<(String, RawFileNode)> =
+        serde_json::from_str::<BTreeMap<String, RawFileNode>>(&text)
+            .ok()?
+            .into_iter()
+            .collect();
+    entries.sort_by_key(|(k, _)| k.parse::<u32>().unwrap_or(u32::MAX));
+    entries
+        .iter()
+        .map(|(_, e)| {
+            e.file_name.as_deref().or(e.name.as_deref())?;
+            e.own_file().filter(|f| f.size_bytes > 0 || !specs)
+        })
+        .collect()
+}
+
+/// Files named by a source, `display-detail` or `display-children` JSON text. Those replies can
+/// be megabytes for one season, so they are never built as a `Value`: that alone exceeds the
+/// sandbox fuel limit.
+pub fn parse_rapid_files(raw: &str, default_kind: &str) -> Vec<RapidFile> {
+    let mut files = read_files(raw, default_kind, false);
+    if files.iter().any(|f| f.size_bytes == 0) {
+        files = read_files(raw, default_kind, true);
+        files.retain(|f| f.size_bytes > 0);
+    }
+    files
+}
+
+fn read_files(raw: &str, default_kind: &str, specs: bool) -> Vec<RapidFile> {
+    let text = strip_unused(raw, Text::Reply, specs);
+    let Ok(tree) = serde_json::from_str::<FileTree>(&text) else {
+        return Vec::new();
+    };
+    let fixed = std::iter::once(tree.asset_map)
+        .chain(tree.inner_asset_maps)
+        .flatten()
+        .filter_map(|map| parse_asset_map(map, specs))
+        .find(|files| !files.is_empty());
+    let from_map = fixed.is_some();
+    let mut files = fixed.unwrap_or(tree.files);
+    if !from_map {
+        let mut seen = HashSet::new();
+        files.retain(|f| {
+            (f.size_bytes > 0 || !specs) && seen.insert((f.sha1.clone(), f.file_name.clone()))
+        });
+    }
+    for f in &mut files {
+        if f.source_kind.is_empty() || (from_map && default_kind == "logical_episode") {
+            default_kind.clone_into(&mut f.source_kind);
+        }
+    }
+    files
 }
 
 fn is_video_name(name: &str) -> bool {
@@ -2407,143 +2839,6 @@ fn is_video_name(name: &str) -> bool {
         return false;
     };
     VIDEO_EXTS.contains(&ext.to_ascii_lowercase().as_str())
-}
-
-fn rapid_file_from_value(v: &Value, default_kind: &str, force_kind: bool) -> Option<RapidFile> {
-    let sha1 = text_field(v, &["sha1", "file_sha1"])
-        .map(|s| s.to_ascii_uppercase())
-        .filter(|s| is_hex_40(s))?;
-    let size_bytes = file_size_from_value(v);
-    if size_bytes == 0 {
-        return None;
-    }
-    let file_name = text_field(v, &["file_name", "name"]).unwrap_or_else(|| format!("{sha1}.mkv"));
-    let pre_sha1 = text_field(v, &["preid", "pre_sha1"])
-        .map(|s| s.to_ascii_uppercase())
-        .filter(|s| is_hex_40(s));
-    let episode_number = opt_i64(v.get("episode_number").or_else(|| v.get("ep_num")))
-        .filter(|&e| e > 0)
-        .and_then(|e| u32::try_from(e).ok());
-    let source_kind = if force_kind {
-        default_kind.to_owned()
-    } else {
-        let k = normalize_source_kind(v);
-        if k.is_empty() {
-            default_kind.to_owned()
-        } else {
-            k
-        }
-    };
-    let source_id = text_field(
-        v,
-        &[
-            "asset_id",
-            "source_id",
-            "source_ref_id",
-            "episode_source_id",
-            "id",
-        ],
-    )
-    .unwrap_or_default();
-    Some(RapidFile {
-        file_name,
-        sha1,
-        size_bytes,
-        pre_sha1,
-        episode_number,
-        source_kind,
-        source_id,
-    })
-}
-
-fn extract_best_asset_map_files(container: &Value, default_kind: &str) -> Vec<RapidFile> {
-    let map_val = parse_json_obj(container.get("best_asset_map"));
-    let Some(map) = map_val.as_object().filter(|m| !m.is_empty()) else {
-        return Vec::new();
-    };
-    let mut keys: Vec<&String> = map.keys().collect();
-    keys.sort_by_key(|k| k.parse::<u32>().unwrap_or(u32::MAX));
-    let mut out = Vec::with_capacity(keys.len());
-    for k in keys {
-        let Some(entry) = map.get(k).filter(|v| v.is_object()) else {
-            return Vec::new();
-        };
-        if text_field(entry, &["file_name", "name"]).is_none() {
-            return Vec::new();
-        }
-        let Some(rf) =
-            rapid_file_from_value(entry, default_kind, default_kind == "logical_episode")
-        else {
-            return Vec::new();
-        };
-        out.push(rf);
-    }
-    out
-}
-
-pub fn extract_rapid_files(payload: &Value, default_kind: &str) -> Vec<RapidFile> {
-    for candidate in [
-        Some(payload),
-        payload.get("logical_group"),
-        payload.get("item"),
-        payload.get("detail"),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        let fixed = extract_best_asset_map_files(candidate, default_kind);
-        if !fixed.is_empty() {
-            return fixed;
-        }
-    }
-    let mut found = Vec::new();
-    let mut seen: HashSet<(String, String)> = HashSet::new();
-    fn walk(
-        value: &Value,
-        depth: usize,
-        default_kind: &str,
-        found: &mut Vec<RapidFile>,
-        seen: &mut HashSet<(String, String)>,
-    ) {
-        if depth > 8 {
-            return;
-        }
-        if let Some(arr) = value.as_array() {
-            for item in arr {
-                walk(item, depth + 1, default_kind, found, seen);
-            }
-            return;
-        }
-        let Some(obj) = value.as_object() else { return };
-        if let Some(rf) = rapid_file_from_value(value, default_kind, false) {
-            let key = (rf.sha1.clone(), rf.file_name.clone());
-            if seen.insert(key) {
-                found.push(rf);
-            }
-        }
-        for key in [
-            "files",
-            "items",
-            "item",
-            "sources",
-            "resources",
-            "versions",
-            "children",
-            "pack_items",
-            "data",
-            "results",
-            "detail",
-            "manifest",
-            "payload_json",
-            "rapid_meta_json",
-        ] {
-            if let Some(child) = obj.get(key) {
-                walk(child, depth + 1, default_kind, found, seen);
-            }
-        }
-    }
-    walk(payload, 0, default_kind, &mut found, &mut seen);
-    found
 }
 
 pub fn select_files_for_source(source: &Value, mut files: Vec<RapidFile>) -> Vec<RapidFile> {
@@ -2804,6 +3099,15 @@ mod tests {
 
         let ah = to_map(auth_headers("1.0.49"));
         assert_eq!(ah["user-agent"], "OSM/1.0.49");
+    }
+
+    #[test]
+    fn client_version_never_falls_below_the_built_in_one() {
+        for low in [None, Some(""), Some("1.0.49"), Some("abc")] {
+            assert_eq!(client_version(low), DEFAULT_VERSION);
+        }
+        assert_eq!(client_version(Some(" 1.0.100 ")), "1.0.100");
+        assert_eq!(client_version(Some("1.1.0")), "1.1.0");
     }
 
     #[test]
@@ -3079,7 +3383,7 @@ mod tests {
                 { "asset_id": "a2", "file_name": "Show.S01E02.mkv", "sha1": "b".repeat(40), "size": 200, "episode_number": 2 }
             ]
         });
-        let files = extract_rapid_files(&manifest, "logical_episode");
+        let files = parse_rapid_files(&manifest.to_string(), "logical_episode");
         let plan = build_rapid_plan(&source, &files).unwrap();
         assert_eq!(plan["kind"], "p115_rapid");
         assert_eq!(plan["atomic"], true);
@@ -3190,5 +3494,59 @@ mod tests {
         assert!(validate_sign_result(&base(Value::Null), "j1", 0, 3).is_err());
         assert!(validate_sign_result(&base(json!("")), "j1", 0, 3).is_err());
         assert!(validate_sign_result(&base(json!({})), "j1", 0, 3).is_err());
+    }
+
+    #[test]
+    fn season_hub_reply_yields_each_episode_once() {
+        let sha = |i: u32| format!("{i:040x}");
+        let row = |i: u32| {
+            json!({
+                "asset_id": format!("lea_{i}"),
+                "source_kind": "logical_episode",
+                "file_name": format!("Show.S01E{i:02}.mkv"),
+                "sha1": sha(i),
+                "size": 0,
+                "rapid_meta_json": format!(r#"{{"file_size":{}}}"#, 1000 + i),
+                "ep_num": i,
+                "episode_number": null,
+                "best_asset_map": { "1": { "sha1": "ignored on rows" } },
+            })
+        };
+        let names = |files: &[RapidFile]| -> Vec<String> {
+            files.iter().map(|f| f.file_name.clone()).collect()
+        };
+
+        let children = json!({ "items": [row(2), { "versions": [row(1), row(2)] }, null, "x"] });
+        let files = parse_rapid_files(&children.to_string(), "season_hub");
+        assert_eq!(names(&files), ["Show.S01E02.mkv", "Show.S01E01.mkv"]);
+        assert_eq!(
+            (files[0].size_bytes, files[0].episode_number),
+            (1002, Some(2))
+        );
+        assert_eq!(files[0].source_kind, "logical_episode");
+
+        // A complete map wins over loose rows and is ordered by episode, as text or object.
+        let map = json!({ "10": row(10), "9": row(9) });
+        for map in [json!(map.to_string()), map] {
+            let detail = json!({ "item": { "best_asset_map": map, "files": [row(3)] } });
+            let files = parse_rapid_files(&detail.to_string(), "season_hub");
+            assert_eq!(names(&files), ["Show.S01E09.mkv", "Show.S01E10.mkv"]);
+        }
+        // One unusable entry drops the map.
+        let broken = json!({ "best_asset_map": { "1": row(1), "2": {} }, "files": [row(3)] });
+        let files = parse_rapid_files(&broken.to_string(), "season_hub");
+        assert_eq!(names(&files), ["Show.S01E03.mkv"]);
+        assert!(parse_rapid_files("not json", "movie").is_empty());
+
+        // Text that looks like JSON stays text, and unused values do not leak files.
+        let mut tricky = row(4);
+        tricky["title"] = json!(r#"\"},"sha1":"x",{"files":["#);
+        tricky["contributor"] = json!({ "files": [row(5)], "note": "]}" });
+        let text = serde_json::to_string_pretty(&json!({ "items": [tricky, row(6)] })).unwrap();
+        let files = parse_rapid_files(&text, "season_hub");
+        assert_eq!(names(&files), ["Show.S01E04.mkv", "Show.S01E06.mkv"]);
+        for cut in (0..text.len()).filter(|&i| text.is_char_boundary(i)) {
+            assert!(parse_rapid_files(&text[..cut], "season_hub").is_empty());
+        }
     }
 }

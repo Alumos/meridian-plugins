@@ -90,7 +90,9 @@ access_token = "访问令牌"
 | `host-library` | 列出媒体库与作品、读取海报剧照、更换媒体库封面 | 需要 `library` 权限；每次最多列 100 部作品；`read-image` 返回 JPEG，宽度 16–1920，每次调用最多读 240 张；封面 ≤24 MiB，只能是 JPEG / PNG / GIF / WebP |
 | `host-assets` | 读取插件包 `assets/` 里的文件 | 单个 ≤32 MiB，每次调用合计 ≤128 MiB |
 
-每次调用都有资源预算。默认预算为 5000 万 fuel、64 MiB 内存、16 个 HTTP 请求和 30 秒。声明了 `library` 权限的插件放宽到 6000 亿 fuel、512 MiB 内存、64 个请求和 10 分钟，足够做图像处理。网盘插件为 20 亿 fuel、128 MiB 内存、48 个请求和 1 分钟。
+每次调用都有资源预算。默认预算为 5000 万 fuel、64 MiB 内存、16 个 HTTP 请求和 30 秒。声明了 `library` 权限的插件放宽到 6000 亿 fuel、512 MiB 内存、64 个请求和 10 分钟，足够做图像处理。网盘插件为 20 亿 fuel、128 MiB 内存、48 个请求和 1 分钟。资源搜索和 `resolve` 为 2.5 亿 fuel（Meridian 0.7.14 起，更早的版本是默认预算），其余同默认预算。
+
+解析 JSON 是最常见的 fuel 开销：把整份返回读成 `serde_json::Value`，每 KB 约花 10 万 fuel，几百 KB 就会用完默认预算。返回可能很大时，用只含所需字段的结构体来解析。
 
 ## 设置页（ui/schema.json）
 

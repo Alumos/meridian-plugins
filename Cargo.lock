@@ -610,7 +610,7 @@ dependencies = [
 
 [[package]]
 name = "meridian-plugin-osm-shared-pool"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "getrandom",
  "hex",

@@ -199,6 +199,12 @@ mod guest {
         }
     }
 
+    /// GETs a reply that is too large to build as a `Value`.
+    fn center_call_text(cfg: &Value, path: &str) -> Result<String, PluginError> {
+        let bytes = center_call_bytes(cfg, "GET", path, None, true, TIMEOUT_MS)?;
+        String::from_utf8(bytes).map_err(|_| err("BAD_RESPONSE", "共享中心返回了无效文本"))
+    }
+
     fn center_call(
         cfg: &Value,
         method: &str,
@@ -523,7 +529,7 @@ mod guest {
                 source_kind.as_str(),
                 "movie" | "episode" | "logical_episode"
             ) {
-                files = protocol::extract_rapid_files(&source, default_kind);
+                files = protocol::parse_rapid_files(&source.to_string(), default_kind);
             }
             if files.is_empty() {
                 let hub_id = cfg_str(&source, "hub_id").unwrap_or_default();
@@ -540,15 +546,11 @@ mod guest {
                 if let Some(s) = source.get("season_number").and_then(Value::as_u64) {
                     qs.append_pair("season_number", &s.to_string());
                 }
-                if let Ok(detail) = center_call(
+                if let Ok(detail) = center_call_text(
                     &cfg,
-                    "GET",
                     &format!("/api/v1/sources/display-detail?{}", qs.finish()),
-                    None,
-                    true,
-                    TIMEOUT_MS,
                 ) {
-                    files = protocol::extract_rapid_files(&detail, default_kind);
+                    files = protocol::parse_rapid_files(&detail, default_kind);
                 }
                 if files.is_empty() {
                     let cqs = form_urlencoded::Serializer::new(String::new())
@@ -559,15 +561,9 @@ mod guest {
                         .append_pair("limit", "100")
                         .append_pair("offset", "0")
                         .finish();
-                    let children = center_call(
-                        &cfg,
-                        "GET",
-                        &format!("/api/v1/sources/display-children?{cqs}"),
-                        None,
-                        true,
-                        TIMEOUT_MS,
-                    )?;
-                    files = protocol::extract_rapid_files(&children, default_kind);
+                    let children =
+                        center_call_text(&cfg, &format!("/api/v1/sources/display-children?{cqs}"))?;
+                    files = protocol::parse_rapid_files(&children, default_kind);
                 }
             }
         }
