@@ -33,8 +33,8 @@
         "library": [],
         "secrets": []
       },
-      "sha256": "707a91fd0cf4433bbdba6f11e5a1420ef133cac387e2bef3f0a419608436923e",
-      "size": 67554,
+      "sha256": "50235fd838eeadbafbb358bb448fbc3eb15b68c0ee5f162cfb2480869b7d5f05",
+      "size": 67818,
       "version": "0.1.2"
     },
     {
@@ -58,8 +58,8 @@
         "library": [],
         "secrets": []
       },
-      "sha256": "9d68b97fe754227ada6060348d7e52df9d31090bede16ec1cb061f8e541bc3a3",
-      "size": 63606,
+      "sha256": "1c16732a8ec90ebf4793f038b7bb829350022f8f4883b2ef1b873da869bea0de",
+      "size": 64769,
       "version": "0.1.0"
     },
     {
@@ -88,8 +88,8 @@
           "server_api_key"
         ]
       },
-      "sha256": "567029b2a3fc3444dcebf91c38f314968fcaf147fa182197b65d4627fd140673",
-      "size": 16284527,
+      "sha256": "3e0bd680c39aea6720cc57d0dfa94ceb37fd8f6c711c809084f46c9e1aebecec",
+      "size": 16289574,
       "version": "0.2.0"
     },
     {
@@ -114,8 +114,8 @@
         "library": [],
         "secrets": []
       },
-      "sha256": "d17de2a3a74280a51f27823339f2ecab768553fcbf926db8d9b87523bd8dadbc",
-      "size": 138912,
+      "sha256": "4ed6f0e7b21ed9b790a9e341d59b9c1934ceb52a05162f6fdb2d910b47acd95d",
+      "size": 146908,
       "version": "0.1.0"
     },
     {
@@ -150,8 +150,8 @@
         "library": [],
         "secrets": []
       },
-      "sha256": "e4d828a3e4ca0fd9594578dea1fbac4cbeae0f24229cdaa31fbe1addfd7906f4",
-      "size": 91166,
+      "sha256": "b7750aa7c4503e84c9f8541a0f74fc1b3d2e67e71cc8289f194a3794d9ccdac9",
+      "size": 92225,
       "version": "0.1.0"
     },
     {
@@ -167,7 +167,7 @@
       "license": "MIT",
       "min_meridian_version": "0.7.11",
       "name": "OSM 共享池",
-      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.osm-shared-pool-0.2.2.tar.gz",
+      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.osm-shared-pool-0.2.3.tar.gz",
       "permissions": {
         "config_domains": [
           "center_url",
@@ -184,9 +184,9 @@
           "sign_secret"
         ]
       },
-      "sha256": "163a4e479921cf99eacc45eb5078dac4405bcb7b11c56923bbb1abb4f213e6c6",
-      "size": 304231,
-      "version": "0.2.2"
+      "sha256": "590129294414589a80f32d1bb231be1ca1be7cb940f4a370392ef09269170c65",
+      "size": 321747,
+      "version": "0.2.3"
     },
     {
       "api_version": "1.0",
@@ -213,8 +213,8 @@
           "tv"
         ]
       },
-      "sha256": "0978fd479177010c33be7803fd5e731595ecdd87e6cfab857af7ea5797073eda",
-      "size": 113636,
+      "sha256": "58a38eeb191681706818e73532ecde019ac7cb84ebe65b3b4324d19b3364dcd4",
+      "size": 114785,
       "version": "0.1.0"
     },
     {
@@ -244,8 +244,8 @@
           "instance_secret"
         ]
       },
-      "sha256": "a31287c34e5ca29506f994d7acb9b7bc1f84a0ff658c2e0c560f13b563b967fe",
-      "size": 106595,
+      "sha256": "6317852592960ef47bececa9e6ad0d783272f2bbc9c59d3bab6d84fe5e5c4a4b",
+      "size": 108138,
       "version": "0.2.1"
     },
     {
@@ -271,8 +271,8 @@
           "api_key"
         ]
       },
-      "sha256": "f87d8ec756dcebc20616a317dc73faeb8d44ade272917d03f54fbd50f4ca7b48",
-      "size": 177849,
+      "sha256": "2338d6ca4b8c60f676b5241dc560eab1187fe21b9752803d9d5fd45dd83b9bb5",
+      "size": 178769,
       "version": "0.1.1"
     },
     {
@@ -298,8 +298,8 @@
           "password"
         ]
       },
-      "sha256": "78fb47d4e035a86ea9f0f6bdac1978663a9c6653e512db9b90d6f327091b96ac",
-      "size": 132575,
+      "sha256": "05bcddea48e48a51bea88dca4baaee9ef3fd385e9d24181e1bd063c6d3bd38d7",
+      "size": 136573,
       "version": "0.1.0"
     }
   ],
