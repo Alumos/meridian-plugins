@@ -2,10 +2,13 @@
 
 ## 结构与构建
 
-- Cargo 工作区：`template`、`xtask`、`plugins/*`。插件编译目标 `wasm32-wasip2`，工具链由 `rust-toolchain.toml` 固定；
+- Cargo 工作区：`template`、`xtask`、`shared/*`、`plugins/*`。插件编译目标 `wasm32-wasip2`，工具链由 `rust-toolchain.toml` 固定；
 - `cargo xtask build|package [--base-url URL]`：编译 / 打包。`package` 会同时重写 `dist/index.json` 和根目录 `index.json`；
 - 宿主机若配置了 sccache 之类的 `RUSTC_WRAPPER`，编译 wasm 前要清空它（`mise.toml` 已设置 `RUSTC_WRAPPER=""`）；
 - 检查：`cargo fmt --all --check`、`cargo clippy --workspace --exclude xtask --target wasm32-wasip2 -- -D warnings`、`cargo clippy -p xtask -- -D warnings`、`cargo test --workspace`（原生运行）。
+
+- 公开 BT 站的搜索插件共用 `shared/bt-search`：站点只实现 `Site::search`，返回 `Release` 列表，设置项、请求、取种子换磁力和接口导出都在共享模块里。改动它要提高所有用到它的插件的 `version`；
+- 站点不统计做种数时，`seeders` 必须留空，不能写 0：Meridian 自动下载会跳过做种数为 0 的资源。`published` 直接给 RSS 的日期或 RFC 3339，站点写本地时间时要补上时区。
 
 ## 发布
 

@@ -1,0 +1,23 @@
+[plugin]
+id = "org.meridian.acgnx"
+name = "末日动漫"
+version = "0.1.0"
+api_version = "1.0"
+runtime = "wasm"
+entry = "plugin.wasm"
+capabilities = ["search"]
+allow_clone = true
+min_meridian_version = "0.7.14"
+description = "在末日动漫资源库查找动画资源，可按字幕组筛选。"
+author = "Alumos"
+license = "MIT OR Apache-2.0"
+homepage = "https://github.com/Alumos/meridian-plugins/tree/main/plugins/acgnx-search"
+
+[permissions]
+http_domains = ["share.acgnx.se"]
+config_domains = []
+events = []
+secrets = []
+
+[ui]
+schema = "ui/schema.json"

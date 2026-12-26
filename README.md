@@ -12,6 +12,11 @@ Meridian 的官方插件仓库。这个仓库同时承担三件事：
 | --- | --- | --- |
 | [动态封面](plugins/media-cover) | 用片库里的海报和剧照，为每个媒体库生成静态或 GIF 动态封面，可同步到 Emby / Jellyfin | GPL-3.0-only |
 | [蜜柑计划搜索](plugins/mikan-search) | 通过蜜柑计划 RSS 查找动画资源，可按字幕组筛选。 | MIT OR Apache-2.0 |
+| [Nyaa](plugins/nyaa-search) | 在 Nyaa 的动画分类里查找资源，可按字幕组筛选。 | MIT OR Apache-2.0 |
+| [动漫花园](plugins/dmhy-search) | 在动漫花园查找动画资源，可按字幕组筛选。 | MIT OR Apache-2.0 |
+| [ACG.RIP](plugins/acgrip-search) | 在 ACG.RIP 的动画与合集分类里查找资源，可按字幕组筛选。 | MIT OR Apache-2.0 |
+| [末日动漫](plugins/acgnx-search) | 在末日动漫资源库查找动画资源，可按字幕组筛选。 | MIT OR Apache-2.0 |
+| [萌番组](plugins/bangumi-moe-search) | 在萌番组查找动画资源，可按字幕组筛选。 | MIT OR Apache-2.0 |
 | [Transmission 下载](plugins/transmission) | 将资源交给自建 Transmission 下载，并向 Meridian 回报进度。 | MIT OR Apache-2.0 |
 | [Bangumi 新番日历](plugins/bangumi-calendar) | 在发现页按星期看正在播出的动画，不需要账号。 | MIT OR Apache-2.0 |
 | [Nuvio 媒体徽章](plugins/nuvio-badges) | 接入 nuviobadges.com 社区风格包与自定义 JSON，为影院已探测影视与剧集展示规格图标。 | MIT |
@@ -37,6 +42,7 @@ market.toml           仓库名称与插件包下载地址
 wit/                  插件接口定义，与 Meridian 保持一致
 template/             插件模板
 plugins/<name>/       各个插件：plugin.toml、src/、ui/schema.json、assets/
+shared/               多个插件共用的代码，不单独发布
 xtask/                构建与打包工具（cargo xtask）
 docs/developing.md    插件开发指南
 ```
@@ -59,7 +65,7 @@ cargo test --workspace # 单元测试（在本机原生运行）
 
 每个插件单独授权，以插件目录里的 `LICENSE` 和 `plugin.toml` 的 `license` 为准。
 
-- 仓库本身、`wit/`、`template/` 和 `xtask/`：MIT 或 Apache-2.0，二选一，见 [LICENSE-MIT](LICENSE-MIT)、[LICENSE-APACHE](LICENSE-APACHE)；
+- 仓库本身、`wit/`、`template/`、`shared/` 和 `xtask/`：MIT 或 Apache-2.0，二选一，见 [LICENSE-MIT](LICENSE-MIT)、[LICENSE-APACHE](LICENSE-APACHE)；
 - `plugins/media-cover`：GPL-3.0-only。它的风格设计移植自 [wio-ki/MoviePilot-Plugins](https://github.com/wio-ki/MoviePilot-Plugins)，详见该目录的 `NOTICE`。随插件分发的字体使用 SIL Open Font License 1.1，见 `assets/fonts/README.md`。
 
 插件在 Meridian 的 WebAssembly 沙箱里作为独立组件运行，通过公开的 WIT 接口与 Meridian 通信，不与 Meridian 的代码链接。

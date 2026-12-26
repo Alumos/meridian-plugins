@@ -58,6 +58,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bt-search"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "quick-xml",
+ "serde",
+ "serde_json",
+ "sha1",
+ "url",
+ "wit-bindgen",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -555,6 +568,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "meridian-plugin-acgnx"
+version = "0.1.0"
+dependencies = [
+ "bt-search",
+]
+
+[[package]]
+name = "meridian-plugin-acgrip"
+version = "0.1.0"
+dependencies = [
+ "bt-search",
+]
+
+[[package]]
 name = "meridian-plugin-anime-theme"
 version = "0.1.2"
 dependencies = [
@@ -573,6 +600,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-plugin-bangumi-moe"
+version = "0.1.0"
+dependencies = [
+ "bt-search",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "meridian-plugin-dmhy"
+version = "0.1.0"
+dependencies = [
+ "bt-search",
+ "quick-xml",
+]
+
+[[package]]
 name = "meridian-plugin-media-cover"
 version = "0.2.0"
 dependencies = [
@@ -588,15 +632,9 @@ dependencies = [
 
 [[package]]
 name = "meridian-plugin-mikan"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
- "hex",
- "quick-xml",
- "serde",
- "serde_json",
- "sha1",
- "url",
- "wit-bindgen",
+ "bt-search",
 ]
 
 [[package]]
@@ -606,6 +644,13 @@ dependencies = [
  "serde",
  "serde_json",
  "wit-bindgen",
+]
+
+[[package]]
+name = "meridian-plugin-nyaa"
+version = "0.1.0"
+dependencies = [
+ "bt-search",
 ]
 
 [[package]]

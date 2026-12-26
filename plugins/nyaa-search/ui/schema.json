@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "sections": [
+    {
+      "title": "设置",
+      "fields": [
+        {
+          "type": "text_input",
+          "key": "subgroup_filter",
+          "label": "字幕组筛选",
+          "placeholder": "留空表示不限，多个名称用逗号分隔"
+        },
+        {
+          "type": "number_input",
+          "key": "max_results",
+          "label": "每次最多返回",
+          "default": 50,
+          "min": 1,
+          "max": 100
+        }
+      ],
+      "actions": [
+        {
+          "id": "test",
+          "label": "测试连接",
+          "style": "primary"
+        }
+      ]
+    }
+  ]
+}

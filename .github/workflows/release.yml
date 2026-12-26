@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - "plugins/**"
+      - "shared/**"
       - "wit/**"
       - "xtask/**"
       - "market.toml"

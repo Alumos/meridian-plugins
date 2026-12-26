@@ -94,6 +94,21 @@ access_token = "访问令牌"
 
 解析 JSON 是最常见的 fuel 开销：把整份返回读成 `serde_json::Value`，每 KB 约花 10 万 fuel，几百 KB 就会用完默认预算。返回可能很大时，用只含所需字段的结构体来解析。
 
+## 资源搜索（`search`）
+
+`search-resources` 每次收到一个关键词。Meridian 会先后用作品的原名和中文名各搜一次再合并，按 TMDb 编号列出资源、不给链接的站点只搜一次。`magnet-or-url` 是磁力链或 115 分享链接时直接使用，否则在用户取用时调用 `resolve` 动作换成链接。
+
+`extra-json` 是 JSON 对象，常用字段：
+
+| 字段 | 含义 |
+| --- | --- |
+| `info_hash` | 40 位十六进制哈希，用来去重 |
+| `seeders` | 做种数。站点不统计时不要写：自动下载会跳过做种数为 0 的资源 |
+| `published` | 发布时间，RFC 3339，或 RSS 里的 RFC 2822 日期。用来按时间排序 |
+| `unlock_points` / `unlocked` | 解锁所需积分 / 是否已解锁 |
+
+公开 BT 站可以直接用 `shared/bt-search`，参考 [Nyaa](../plugins/nyaa-search)：只需要写怎样读出资源列表。
+
 ## 设置页（ui/schema.json）
 
 设置页由 Meridian 按 schema 渲染，插件不提供任何前端代码。

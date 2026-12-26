@@ -1,11 +1,19 @@
 use quick_xml::{Reader, events::Event};
 
+/// One entry of a feed. `size` is in bytes; sites that only print it leave it out here.
 #[derive(Default, Debug)]
 pub struct Item {
     pub title: String,
     pub link: Option<String>,
     pub enclosure: Option<String>,
     pub size: Option<u64>,
+    pub published: Option<String>,
+    pub category: Option<String>,
+    pub description: Option<String>,
+    /// Nyaa's own fields.
+    pub info_hash: Option<String>,
+    pub size_text: Option<String>,
+    pub seeders: Option<u64>,
 }
 
 pub fn read(body: &[u8]) -> Result<Vec<Item>, quick_xml::Error> {
@@ -28,7 +36,10 @@ pub fn read(body: &[u8]) -> Result<Vec<Item>, quick_xml::Error> {
                         {
                             match attribute.key.local_name().as_ref() {
                                 "url" => item.enclosure = Some(val.into_owned()),
-                                "length" => item.size = val.parse().ok().filter(|n| *n > 0),
+                                // Feeds that do not know the size write 0 or 1.
+                                "length" => {
+                                    item.size = val.parse().ok().filter(|n| *n > 1).or(item.size);
+                                }
                                 _ => {}
                             }
                         }
@@ -78,66 +89,41 @@ pub fn read(body: &[u8]) -> Result<Vec<Item>, quick_xml::Error> {
 fn append(item: &mut Item, field: &str, text: &str) {
     match field {
         "title" => item.title.push_str(text),
-        "link" => item.link.get_or_insert_with(String::new).push_str(text),
+        "link" => push(&mut item.link, text),
+        "pubDate" => push(&mut item.published, text),
+        "category" => push(&mut item.category, text),
+        "description" => push(&mut item.description, text),
+        "infoHash" => push(&mut item.info_hash, text),
+        "size" => push(&mut item.size_text, text),
+        "seeders" => item.seeders = text.trim().parse().ok(),
         "contentLength" if item.size.is_none() => item.size = text.trim().parse().ok(),
         _ => {}
     }
 }
 
-pub fn subgroup(title: &str) -> Option<&str> {
-    let group = title
-        .trim_start()
-        .strip_prefix('[')?
-        .split_once(']')?
-        .0
-        .trim();
-    (!group.is_empty()).then_some(group)
-}
-
-pub fn selected(title: &str, filter: &str) -> bool {
-    let words = filter
-        .split([',', '，'])
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>();
-    if words.is_empty() {
-        return true;
-    }
-    let group = subgroup(title).unwrap_or_default().to_lowercase();
-    words
-        .iter()
-        .any(|word| group.contains(&word.to_lowercase()))
-}
-
-pub fn resolution(title: &str) -> Option<&'static str> {
-    let lower = title.to_ascii_lowercase();
-    ["2160p", "1080p", "720p"]
-        .into_iter()
-        .find(|label| lower.contains(label))
-}
-
-pub fn subtitles(title: &str) -> Option<&'static str> {
-    ["简日", "繁日", "简中", "繁中", "簡日", "繁體", "简体"]
-        .into_iter()
-        .find(|label| title.contains(label))
+fn push(field: &mut Option<String>, text: &str) {
+    field.get_or_insert_with(String::new).push_str(text);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn reads_mikan_fields_and_subgroup() {
+    fn reads_the_fields_of_an_item() {
         let input = r#"<rss><channel><item><title>[组 A] 片名 &amp; 副标题 1080P 简日</title><link>https://example.test/a</link>
-          <torrent><contentLength>200</contentLength></torrent><enclosure url="https://example.test/a.torrent"/></item></channel></rss>"#;
+          <torrent><contentLength>200</contentLength><pubDate>2026-01-02T03:04:00</pubDate></torrent>
+          <category><![CDATA[動畫]]></category><enclosure length="1" url="https://example.test/a.torrent"/></item></channel></rss>"#;
         let rows = read(input.as_bytes()).unwrap();
         let row = &rows[0];
         assert_eq!(row.title, "[组 A] 片名 & 副标题 1080P 简日");
         assert_eq!(row.size, Some(200));
-        assert!(row.link.is_some() && row.enclosure.is_some());
-        assert_eq!(subgroup(&row.title), Some("组 A"));
-        assert!(selected(&row.title, "组 B,组 a"));
-        assert!(!selected(&row.title, "组 B"));
-        assert_eq!(resolution(&row.title), Some("1080p"));
-        assert_eq!(subtitles(&row.title), Some("简日"));
+        assert_eq!(row.link.as_deref(), Some("https://example.test/a"));
+        assert_eq!(
+            row.enclosure.as_deref(),
+            Some("https://example.test/a.torrent")
+        );
+        assert_eq!(row.published.as_deref(), Some("2026-01-02T03:04:00"));
+        assert_eq!(row.category.as_deref(), Some("動畫"));
     }
 }

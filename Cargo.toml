@@ -1,8 +1,9 @@
 # Meridian plugins. Each plugin under `plugins/` (and the `template/`) is a WASM
-# component built for `wasm32-wasip2`; `xtask` is the host-side packaging tool.
+# component built for `wasm32-wasip2`; `shared/` holds code several plugins use and `xtask` is
+# the host-side packaging tool.
 [workspace]
 resolver = "3"
-members = ["template", "xtask", "plugins/*"]
+members = ["template", "xtask", "shared/*", "plugins/*"]
 
 [workspace.package]
 edition = "2024"

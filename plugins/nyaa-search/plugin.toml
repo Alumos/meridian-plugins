@@ -1,0 +1,23 @@
+[plugin]
+id = "org.meridian.nyaa"
+name = "Nyaa"
+version = "0.1.0"
+api_version = "1.0"
+runtime = "wasm"
+entry = "plugin.wasm"
+capabilities = ["search"]
+allow_clone = true
+min_meridian_version = "0.7.14"
+description = "在 Nyaa 的动画分类里查找资源，可按字幕组筛选。"
+author = "Alumos"
+license = "MIT OR Apache-2.0"
+homepage = "https://github.com/Alumos/meridian-plugins/tree/main/plugins/nyaa-search"
+
+[permissions]
+http_domains = ["nyaa.si"]
+config_domains = []
+events = []
+secrets = []
+
+[ui]
+schema = "ui/schema.json"

@@ -1,0 +1,12 @@
+[package]
+name = "meridian-plugin-acgrip"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "MIT OR Apache-2.0"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+bt-search = { path = "../../shared/bt-search" }

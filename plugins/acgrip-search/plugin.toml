@@ -1,0 +1,23 @@
+[plugin]
+id = "org.meridian.acgrip"
+name = "ACG.RIP"
+version = "0.1.0"
+api_version = "1.0"
+runtime = "wasm"
+entry = "plugin.wasm"
+capabilities = ["search"]
+allow_clone = true
+min_meridian_version = "0.7.14"
+description = "在 ACG.RIP 的动画与合集分类里查找资源，可按字幕组筛选。"
+author = "Alumos"
+license = "MIT OR Apache-2.0"
+homepage = "https://github.com/Alumos/meridian-plugins/tree/main/plugins/acgrip-search"
+
+[permissions]
+http_domains = ["acg.rip"]
+config_domains = []
+events = []
+secrets = []
+
+[ui]
+schema = "ui/schema.json"
