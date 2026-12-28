@@ -70,7 +70,7 @@ access_token = "访问令牌"
 | `search-task-plugin` | `search`、`task` | 资源搜索，另有定时任务，例如每日签到 |
 | `downloader-plugin` | `downloader` | 下载器 |
 | `subtitle-danmaku-plugin` | `subtitle-danmaku` | 字幕与弹幕 |
-| `browse-plugin` | `browse` | 浏览远程目录 |
+| `browse-plugin` | `browse` | 发现页的榜单 |
 | `cloud-drive-plugin` | `cloud-drive` | 把一个网盘接入 Meridian，复用它的入库、整理和播放流程 |
 | `theme-plugin` | `theme` | 全局声明式外观主题（色板、毛玻璃与代理壁纸） |
 | `media-badges-plugin` | `media-badges` | 媒体规格徽章（如 Nuvio 徽章包） |
@@ -93,6 +93,26 @@ access_token = "访问令牌"
 每次调用都有资源预算。默认预算为 5000 万 fuel、64 MiB 内存、16 个 HTTP 请求和 30 秒。声明了 `library` 权限的插件放宽到 6000 亿 fuel、512 MiB 内存、64 个请求和 10 分钟，足够做图像处理。网盘插件为 20 亿 fuel、128 MiB 内存、48 个请求和 1 分钟。资源搜索和 `resolve` 为 2.5 亿 fuel（Meridian 0.7.14 起，更早的版本是默认预算），其余同默认预算。
 
 解析 JSON 是最常见的 fuel 开销：把整份返回读成 `serde_json::Value`，每 KB 约花 10 万 fuel，几百 KB 就会用完默认预算。返回可能很大时，用只含所需字段的结构体来解析。
+
+## 榜单（`browse`）
+
+`list-categories` 返回 JSON 数组，每项是一个榜单：
+
+| 字段 | 含义 |
+| --- | --- |
+| `id` | 只能用字母、数字和 `_-.`，最长 80 |
+| `name` | 榜单名称 |
+| `group` | 所属平台。插件覆盖多个平台时填写，发现页按它分组（Meridian 0.7.19 起） |
+| `description` | 排名依据，显示在平台名称下面；同一平台取第一个榜单的 |
+
+`fetch-category` 的 `items-json` 有两种写法：
+
+- 作品数组。每项至少有 `title`，建议给出 `media_kind`（`movie`、`tv`、`anime`）、`release_year` 和 `rank`。Meridian 按片名和年份找到 TMDb 条目，再换成 TMDb 的名称、海报、简介和评分；找不到时才显示插件给的 `poster_url`、`overview` 和 `external_url`。拿不准年份就不要写，写错会对不上。
+- `{"tmdb": {…}}`，由 Meridian 用用户自己的密钥查询 TMDb 热度（Meridian 0.7.19 起）。字段有 `kind`（必填）、`networks`（播出平台在 TMDb 的编号）、`genre`、`without_genres`、`aired_within_days`（只看最近多少天内有新集的剧集）和 `page`。
+
+同一部剧的几季如果对到同一个 TMDb 条目，会合并成一条。
+
+参考 [流媒体榜单](../plugins/streaming-charts)，两种都用到了。
 
 ## 资源搜索（`search`）
 
