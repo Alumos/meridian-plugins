@@ -1,0 +1,23 @@
+[plugin]
+id = "org.meridian.streaming-charts"
+name = "流媒体榜单"
+version = "0.1.0"
+api_version = "1.0"
+runtime = "wasm"
+entry = "plugin.wasm"
+capabilities = ["browse"]
+allow_clone = false
+min_meridian_version = "0.7.19"
+description = "在发现页看爱奇艺、腾讯视频、优酷、芒果 TV 和哔哩哔哩自己的热度榜，不需要账号。"
+author = "Alumos"
+license = "MIT OR Apache-2.0"
+homepage = "https://github.com/Alumos/meridian-plugins/tree/main/plugins/streaming-charts"
+
+[permissions]
+http_domains = ["mesh.if.iqiyi.com", "pbaccess.video.qq.com", "www.youku.com", "pianku.api.mgtv.com", "www.bilibili.com"]
+config_domains = []
+events = []
+secrets = []
+
+[ui]
+schema = "ui/schema.json"

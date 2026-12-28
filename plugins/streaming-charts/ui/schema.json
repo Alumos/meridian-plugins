@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0",
+  "sections": [
+    {
+      "title": "显示的平台",
+      "fields": [
+        { "type": "toggle", "key": "iqiyi", "label": "爱奇艺", "default": true },
+        { "type": "toggle", "key": "tencent", "label": "腾讯视频", "default": true },
+        { "type": "toggle", "key": "youku", "label": "优酷", "default": true },
+        { "type": "toggle", "key": "mgtv", "label": "芒果 TV", "default": true },
+        { "type": "toggle", "key": "bilibili", "label": "哔哩哔哩", "default": true }
+      ]
+    }
+  ]
+}
