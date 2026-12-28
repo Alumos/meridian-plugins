@@ -105,14 +105,13 @@ access_token = "访问令牌"
 | `group` | 所属平台。插件覆盖多个平台时填写，发现页按它分组（Meridian 0.7.19 起） |
 | `description` | 排名依据，显示在平台名称下面；同一平台取第一个榜单的 |
 
-`fetch-category` 的 `items-json` 有两种写法：
+`fetch-category` 的 `items-json` 是作品数组，按名次排好。每项至少有 `title`，建议给出 `media_kind`（`movie`、`tv`、`anime`）、`release_year` 和 `rank`。Meridian 按片名、类型和年份找到 TMDb 条目，再换成 TMDb 的名称、海报、简介和评分；找不到时才显示插件给的 `poster_url`、`overview` 和 `external_url`。拿不准年份就不要写，写错会对不上。
 
-- 作品数组。每项至少有 `title`，建议给出 `media_kind`（`movie`、`tv`、`anime`）、`release_year` 和 `rank`。Meridian 按片名和年份找到 TMDb 条目，再换成 TMDb 的名称、海报、简介和评分；找不到时才显示插件给的 `poster_url`、`overview` 和 `external_url`。拿不准年份就不要写，写错会对不上。
-- `{"tmdb": {…}}`，由 Meridian 用用户自己的密钥查询 TMDb 热度（Meridian 0.7.19 起）。字段有 `kind`（必填）、`networks`（播出平台在 TMDb 的编号）、`genre`、`without_genres`、`aired_within_days`（只看最近多少天内有新集的剧集）和 `page`。
+同一部剧的几季如果对到同一个 TMDb 条目，会合并成一条，留下最靠前的名次。每部作品都要查 TMDb，一个榜单不要超过 30 条左右。
 
-同一部剧的几季如果对到同一个 TMDb 条目，会合并成一条。
+读榜单的预算是 2.5 亿 fuel（Meridian 0.7.19 起），够解析约 1 MB 的网页数据。
 
-参考 [流媒体榜单](../plugins/streaming-charts)，两种都用到了。
+参考 [流媒体榜单](../plugins/streaming-charts)。
 
 ## 资源搜索（`search`）
 

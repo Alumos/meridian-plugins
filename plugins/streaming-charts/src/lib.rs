@@ -5,7 +5,7 @@ mod charts;
 mod guest {
     wit_bindgen::generate!({ world: "browse-plugin", path: "../../wit" });
 
-    use super::charts::{self, Chart};
+    use super::charts;
     use exports::meridian::plugin::browse::Guest;
     use meridian::plugin::{
         host_config, host_http,
@@ -33,38 +33,30 @@ mod guest {
 
         fn fetch_category(
             category_id: String,
-            cursor: Option<String>,
+            _cursor: Option<String>,
         ) -> Result<BrowsePage, PluginError> {
-            let page = cursor.and_then(|c| c.parse().ok()).unwrap_or(1u32);
-            match charts::chart(&category_id, page).ok_or_else(|| fail("未知的榜单"))? {
-                Chart::Tmdb(query) => Ok(BrowsePage {
-                    items_json: query.to_string(),
-                    next_cursor: (page < 20).then(|| (page + 1).to_string()),
-                }),
-                Chart::Iqiyi { url, kind } => {
-                    let res = host_http::send(&HttpRequest {
-                        method: "GET".into(),
-                        url,
-                        headers: vec![(
-                            "User-Agent".into(),
-                            "Alumos/meridian-plugins (https://github.com/Alumos/meridian-plugins)"
-                                .into(),
-                        )],
-                        body: None,
-                        timeout_ms: Some(10_000),
-                    })?;
-                    if res.status != 200 {
-                        return Err(fail("爱奇艺暂未返回榜单"));
-                    }
-                    let items = charts::iqiyi_items(&res.body, kind)
-                        .map_err(|_| fail("无法读取爱奇艺榜单"))?;
-                    Ok(BrowsePage {
-                        items_json: serde_json::to_string(&items)
-                            .map_err(|_| fail("无法展示榜单"))?,
-                        next_cursor: None,
-                    })
-                }
+            let (platform, chart) = charts::find(&category_id).ok_or_else(|| fail("未知的榜单"))?;
+            let res = host_http::send(&HttpRequest {
+                method: "GET".into(),
+                url: chart.url(),
+                headers: vec![(
+                    "User-Agent".into(),
+                    "Mozilla/5.0 (compatible; meridian-plugins; +https://github.com/Alumos/meridian-plugins)"
+                        .into(),
+                )],
+                body: None,
+                timeout_ms: Some(10_000),
+            })?;
+            if res.status != 200 {
+                return Err(fail(&format!("{platform}没有返回榜单（{}）", res.status)));
             }
+            let items = chart
+                .items(&res.body)
+                .ok_or_else(|| fail(&format!("{platform}的榜单暂时读不到")))?;
+            Ok(BrowsePage {
+                items_json: serde_json::to_string(&items).map_err(|_| fail("无法展示榜单"))?,
+                next_cursor: None,
+            })
         }
     }
     export!(Charts);

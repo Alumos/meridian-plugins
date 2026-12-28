@@ -19,7 +19,7 @@ Meridian 的官方插件仓库。这个仓库同时承担三件事：
 | [萌番组](plugins/bangumi-moe-search) | 在萌番组查找动画资源，可按字幕组筛选。 | MIT OR Apache-2.0 |
 | [Transmission 下载](plugins/transmission) | 将资源交给自建 Transmission 下载，并向 Meridian 回报进度。 | MIT OR Apache-2.0 |
 | [Bangumi 新番日历](plugins/bangumi-calendar) | 在发现页按星期看正在播出的动画，不需要账号。 | MIT OR Apache-2.0 |
-| [流媒体榜单](plugins/streaming-charts) | 在发现页看爱奇艺、腾讯视频、优酷、芒果 TV 和哔哩哔哩的热门剧集、综艺和动漫，不需要账号。 | MIT OR Apache-2.0 |
+| [流媒体榜单](plugins/streaming-charts) | 在发现页看爱奇艺、腾讯视频、优酷、芒果 TV 和哔哩哔哩自己的热度榜，不需要账号。 | MIT OR Apache-2.0 |
 | [Nuvio 媒体徽章](plugins/nuvio-badges) | 接入 nuviobadges.com 社区风格包与自定义 JSON，为影院已探测影视与剧集展示规格图标。 | MIT |
 | [AI 字幕翻译](plugins/subtitle-translate) | 为缺少简体中文的片源补齐字幕：繁体本地转简体，外文字幕交给兼容 OpenAI 协议的模型翻译。 | MIT |
 | [RE0 临时通道](plugins/re0-relay) | 经 ETKvNext 的 RE0 中转服务按 TMDb 查找 115 分享和磁力，用 RE0 积分解锁后入库，无需自备 OpenAPI 应用。 | MIT |
