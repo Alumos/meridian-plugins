@@ -377,6 +377,35 @@
       "api_version": "1.0",
       "author": "Alumos",
       "capabilities": [
+        "browse"
+      ],
+      "description": "在发现页看爱奇艺、腾讯视频、优酷、芒果 TV 和哔哩哔哩自己的热度榜，不需要账号。",
+      "homepage": "https://github.com/Alumos/meridian-plugins/tree/main/plugins/streaming-charts",
+      "id": "org.meridian.streaming-charts",
+      "license": "MIT OR Apache-2.0",
+      "min_meridian_version": "0.7.19",
+      "name": "流媒体榜单",
+      "package_url": "https://github.com/Alumos/meridian-plugins/releases/download/packages/org.meridian.streaming-charts-0.1.0.tar.gz",
+      "permissions": {
+        "config_domains": [],
+        "http_domains": [
+          "mesh.if.iqiyi.com",
+          "pbaccess.video.qq.com",
+          "www.youku.com",
+          "pianku.api.mgtv.com",
+          "www.bilibili.com"
+        ],
+        "library": [],
+        "secrets": []
+      },
+      "sha256": "d4659d03bac4f87283c2602b6e3ef3deca0d392a2fe93a34c05ca4ebd52649ac",
+      "size": 69329,
+      "version": "0.1.0"
+    },
+    {
+      "api_version": "1.0",
+      "author": "Alumos",
+      "capabilities": [
         "subtitle-translate"
       ],
       "description": "为缺少简体中文的片源补齐字幕：繁体字幕本地转换为简体，外文字幕交给兼容 OpenAI 协议的大模型翻译。在媒体库预览的作品菜单里按需执行。",
